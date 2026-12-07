@@ -74,6 +74,17 @@ body {
 #stamina-track { flex: 1; height: 7px; border-radius: 4px; background: rgba(255,255,255,0.14); overflow: hidden; }
 #stamina-fill { height: 100%; width: 100%; background: #4ade80; }
 #mentality-line { margin-top: 5px; font-size: 11px; color: #cbd5e1; }
+#skill-row {
+  display: flex; align-items: center; gap: 7px; margin-top: 6px;
+  font-size: 9px; font-weight: 800; letter-spacing: 0.1em; color: #fde68a;
+}
+#skill-track { flex: 1; height: 7px; border-radius: 4px; background: rgba(255,255,255,0.14); overflow: hidden; }
+#skill-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #f59e0b, #fde047); }
+#skill-fill.ready { box-shadow: 0 0 10px rgba(253, 224, 71, 0.9); }
+#skill-name { font-size: 10px; color: #fef3c7; min-width: 64px; }
+#stage-line { margin-top: 5px; font-size: 11px; font-weight: 700; color: #93c5fd; }
+#shootout-dots { margin-top: 4px; font-size: 13px; letter-spacing: 0.18em; color: #f8fafc; }
+#ticker-line { min-height: 15px; margin-top: 3px; font-size: 11px; font-weight: 700; color: #fda4af; }
 #banner {
   position: absolute;
   top: 44%;
@@ -137,6 +148,39 @@ body {
   box-shadow: 0 8px 20px rgba(249, 115, 22, 0.45);
 }
 #overlay-btn:hover { filter: brightness(1.08); }
+#overlay-btns { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+#overlay-btn2 {
+  margin-top: 10px;
+  padding: 12px 30px;
+  font-size: 18px;
+  font-weight: 800;
+  color: #eff6ff;
+  background: linear-gradient(180deg, #38bdf8, #2563eb);
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.45);
+}
+#overlay-btn2:hover { filter: brightness(1.08); }
+#bracket {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 2px;
+  min-width: min(520px, 88vw);
+}
+#bracket .bracket-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 9px 16px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 16px;
+  font-weight: 700;
+}
+#bracket .bracket-row .bracket-stage { color: #fde047; letter-spacing: 0.08em; }
+#bracket .bracket-row .bracket-detail { color: #cbd5e1; font-weight: 600; }
 #controls {
   display: flex;
   flex-wrap: wrap;

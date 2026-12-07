@@ -25,7 +25,15 @@
       <span>STAMINA</span>
       <div id="stamina-track"><div id="stamina-fill"></div></div>
     </div>
+    <div id="skill-row">
+      <span id="skill-label">SKILL · E</span>
+      <div id="skill-track"><div id="skill-fill"></div></div>
+      <span id="skill-name">Blaze Dash</span>
+    </div>
     <div id="mentality-line">Mentality: Balanced (1/2/3)</div>
+    <div id="stage-line">Quick match · Ember Dome · Clear</div>
+    <div id="shootout-dots" hidden></div>
+    <div id="ticker-line"></div>
   </section>
 
   <div id="banner"><div id="banner-text"></div><div id="banner-sub"></div></div>
@@ -35,14 +43,18 @@
     <h1 id="overlay-title">Ember League: Ninety Seconds</h1>
     <p id="overlay-sub">Chain passes. Build momentum. Strike with fire.</p>
     <div id="overlay-stats"></div>
-    <button id="overlay-btn" type="button">Kick off</button>
+    <div id="bracket" hidden></div>
+    <div id="overlay-btns">
+      <button id="overlay-btn" type="button">Quick match</button>
+      <button id="overlay-btn2" type="button">Ember League Cup</button>
+    </div>
   </section>
 
   <footer id="controls">
     <span><b>WASD</b> move</span><span><b>Shift</b> sprint</span><span><b>Mouse</b> aim</span>
     <span><b>J / Click</b> pass · press</span><span><b>K</b> through ball · tackle</span>
     <span><b>Hold L / Space</b> charge shot</span><span><b>Q</b> switch</span>
-    <span><b>1/2/3</b> mentality</span><span><b>P</b> pause</span><span><b>R</b> restart</span><span><b>M</b> mute</span>
+    <span><b>E</b> captain skill</span><span><b>1/2/3</b> mentality</span><span><b>P</b> pause</span><span><b>R</b> restart</span><span><b>M</b> mute</span>
   </footer>
 </main>
 <script type="module" src="src/main.js"></script>
