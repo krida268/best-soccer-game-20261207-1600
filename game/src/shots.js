@@ -1,153 +1,159 @@
-// Screenshot staging: runs the real simulation with autopilot drivers, then frames the
-// exact moment each cover image needs. Deterministic for a given seed.
-import { PITCH, TUNING } from './config.js';
-import { createMatch, stepMatch } from './match.js';
+// Screenshot staging: runs the real simulation with autopilot drivers, then
+// frames the exact moment each cover image needs. Deterministic for a seed.
+// Four scenes, one per new system: the rain-soaked Cup Final with a Blaze Dash
+// burning (cover), the four-team bracket, a penalty shootout under pressure,
+// and the champions screen with the match awards.
+import { PITCH } from './config.js';
+import { createMatch, stepMatch, trySkill, captainOf, teamName } from './match.js';
 import { autopilotInput } from './ai.js';
-import { makeRng } from './rng.js';
+import { createTournament, nextFixture, recordPlayerResult } from './tournament.js';
 
 const DT = 1 / 60;
 
-function runSim(state, seconds) {
-  const steps = Math.round(seconds / DT);
-  for (let i = 0; i < steps; i++) {
+function runUntil(state, condition, maxSeconds = 240) {
+  let steps = 0;
+  while (!condition(state) && steps < maxSeconds / DT) {
     stepMatch(state, [autopilotInput(state, 0), autopilotInput(state, 1)], DT);
-    if (state.phase === 'fulltime') break;
+    steps += 1;
   }
   return state;
 }
 
-function makeConfetti(seed, count = 90) {
-  const rng = makeRng(seed * 31 + 5);
-  const colors = ['#f97316', '#fbbf24', '#ffffff', '#0d9488', '#38bdf8'];
-  const out = [];
-  for (let i = 0; i < count; i++) {
-    out.push({
-      x: rng() * 1024, y: rng() * 420, vx: (rng() - 0.5) * 40, vy: 30 + rng() * 70,
-      rot: rng() * Math.PI, color: colors[Math.floor(rng() * colors.length)],
-    });
-  }
-  return out;
+function fixtureState(tournament, fixture, seed) {
+  return createMatch(seed, {
+    home: fixture.home,
+    away: fixture.away,
+    weather: fixture.weather,
+    stadium: fixture.stadium,
+    knockout: fixture.knockout,
+    humanTeam: 0,
+    stage: fixture.stage,
+  });
 }
 
+// A tournament where Ember has already beaten Gale 2–1 in the semi-final.
+function tournamentAtFinal(seed) {
+  const t = createTournament(seed);
+  recordPlayerResult(t, { winner: 0, score: [2, 1], pens: null });
+  return t;
+}
+
+// Cover: 87th minute of the Cup Final, rain hammering the Grand Ember Stadium,
+// Ember leading 2–1, captain Kael mid Blaze Dash with the fire trail lit and
+// Momentum in Ember Surge. The whole game in one frame.
 function stageCover(seed) {
-  const state = createMatch(seed);
-  runSim(state, 58);
-  // Keep playing until Ember holds the ball in the attacking third, then frame it.
-  for (let i = 0; i < 60 * 25; i++) {
-    stepMatch(state, [autopilotInput(state, 0), autopilotInput(state, 1)], DT);
-    const b = state.ball;
-    const attacking = state.attackDir[0] > 0 ? b.x > PITCH.cx + 90 : b.x < PITCH.cx - 90;
-    if (b.owner && b.owner.team === 0 && attacking && state.phase === 'play') break;
-  }
-  // Frame the broadcast moment: 1–0 up, 63:24 on the clock, momentum near a strike.
-  state.score = [1, 0];
-  state.time = 63.42;
+  const t = tournamentAtFinal(seed);
+  const fixture = nextFixture(t);
+  const state = fixtureState(t, fixture, seed + 101);
+  runUntil(state, (s) => s.time >= 84 && s.phase === 'play');
+  // Frame the moment: 2–1, late, Kael carrying down the right with the dash lit.
+  state.score = [2, 1];
+  state.time = 86.4;
   state.half = 2;
-  state.momentum[0] = 85;
+  const kael = captainOf(state, 0);
+  kael.x = PITCH.cx + 190; kael.y = PITCH.cy - 70;
+  kael.vx = 240; kael.vy = 30;
+  kael.faceX = 1; kael.faceY = 0.12;
+  kael.stamina = 72;
+  state.ball.owner = kael;
+  state.ball.kind = 'held';
+  state.ball.x = kael.x + 14; state.ball.y = kael.y + 2;
+  state.ball.lastTouch = kael;
+  state.activeId[0] = kael.id;
+  state.momentum[0] = 84;
   state.surge[0] = true;
-  state.passChain[0] = 5;
-  state.bestChain[0] = Math.max(state.bestChain[0], 5);
-  state.stats.passesDone[0] += 5;
-  const owner = state.ball.owner && state.ball.owner.team === 0
-    ? state.ball.owner
-    : state.players.find((p) => p.team === 0 && p.role === 'MF');
-  state.activeId[0] = owner.id;
-  const aim = { x: owner.x + state.attackDir[0] * 150, y: PITCH.cy - 30 };
-  return { state, ui: { aim, excite: 0.35, confetti: [], momentumFocus: true } };
-}
-
-function stageGoal(seed) {
-  const state = createMatch(seed);
-  runSim(state, 20);
-  // Script an Ember Strike: full momentum, forward on the ball, strike at goal.
-  state.phase = 'play';
-  state.score = [1, 0];
-  state.time = 63.4;
-  state.momentum[0] = 100;
-  state.strikeArmed[0] = true;
-  state.surge[0] = true;
-  const dir = state.attackDir[0];
-  const fw = state.players.find((p) => p.team === 0 && p.role === 'FW');
-  const gx = dir > 0 ? PITCH.right : PITCH.x;
-  fw.x = gx - dir * 210;
-  fw.y = PITCH.cy - 26;
-  fw.faceX = dir; fw.faceY = 0.12;
-  state.ball.owner = fw;
-  state.ball.x = fw.x + dir * 15;
-  state.ball.y = fw.y;
-  state.activeId[0] = fw.id;
-  // Step with a scripted shot input: hold to charge, then release.
-  const hold = { ...autopilotInput(state, 0), shootHeld: true, aimX: gx, aimY: PITCH.cy - 18, autopilot: false, moveX: 0, moveY: 0 };
-  for (let i = 0; i < 34; i++) stepMatch(state, [hold, autopilotInput(state, 1)], DT);
-  const release = { ...hold, shootHeld: false };
-  stepMatch(state, [release, autopilotInput(state, 1)], DT);
-  // Advance until the ball crosses the line, then a few frames into the celebration.
-  for (let i = 0; i < 60 * 3; i++) {
+  state.passChain[0] = 6;
+  state.skill[0].cd = 0;
+  trySkill(state, 0);
+  // Let the dash run so the trail paints, then freeze on the burst.
+  for (let i = 0; i < 26; i++) {
     stepMatch(state, [autopilotInput(state, 0), autopilotInput(state, 1)], DT);
-    if (state.phase === 'goal') break;
+    if (state.ball.owner !== kael) { state.ball.owner = kael; state.ball.kind = 'held'; }
   }
-  for (let i = 0; i < 16; i++) stepMatch(state, [autopilotInput(state, 0), autopilotInput(state, 1)], DT);
-  if (state.phase !== 'goal') {
-    // Fallback framing if the keeper saved it: present the goal moment directly.
-    state.score = [2, 0];
-    state.phase = 'goal';
-    state.phaseTimer = 2;
-    state.banner = { text: 'GOAL!', sub: 'Ember Foxes score — 2–0', timer: 2 };
-    state.ball.x = gx + dir * 8;
-    state.ball.y = PITCH.cy - 18;
-    state.ball.z = 10;
-    state.ball.ember = true;
-    state.ball.owner = null;
-    state.ball.trail = [];
-    for (let i = 0; i < 12; i++) {
-      state.ball.trail.push({ x: gx - dir * (70 - i * 6), y: PITCH.cy - 24 + i * 0.5, z: 14 - i * 0.3 });
-    }
-    state.momentum[0] = 40;
-    state.surge[0] = false;
-    state.strikeArmed[0] = false;
-    state.emberStrikes[0] += 1;
-  }
-  return { state, ui: { aim: null, excite: 1, confetti: makeConfetti(seed) } };
-}
-
-function stagePress(seed) {
-  const state = createMatch(seed);
-  runSim(state, 34);
-  state.phase = 'play';
-  state.time = 41.2;
-  state.momentum[0] = 74;
-  state.surge[0] = true;
-  state.mentality[0] = 1;
-  // Tide carrier in midfield, two Ember pressers closing in, legs heavy.
-  const carrier = state.players.find((p) => p.team === 1 && p.role === 'MF');
-  carrier.x = PITCH.cx + 60; carrier.y = PITCH.cy + 40;
-  carrier.faceX = -1; carrier.faceY = 0;
-  carrier.stamina = 58;
-  state.ball.owner = carrier;
-  state.ball.x = carrier.x - 15; state.ball.y = carrier.y;
-  const pressers = state.players.filter((p) => p.team === 0 && (p.role === 'MF' || p.role === 'FW'));
-  pressers[0].x = carrier.x - 46; pressers[0].y = carrier.y - 20;
-  pressers[0].faceX = 1; pressers[0].faceY = 0.4; pressers[0].stamina = 24;
-  pressers[1].x = carrier.x + 30; pressers[1].y = carrier.y + 34;
-  pressers[1].faceX = -0.6; pressers[1].faceY = -0.7; pressers[1].stamina = 31;
-  state.activeId[0] = pressers[0].id;
+  // Freeze with the ball at the captain's feet, mid-dash, trail still burning.
+  state.ball.owner = kael;
+  state.ball.kind = 'held';
+  state.ball.x = kael.x + 15;
+  state.ball.y = kael.y + 3;
+  state.ball.z = 0;
+  state.ball.trail = [];
+  state.activeId[0] = kael.id;
   state.banner = { text: '', sub: '', timer: 0 };
-  return { state, ui: { aim: null, excite: 0.2, confetti: [], pressFocus: true } };
+  state.ticker = 'Kael · Blaze Dash!';
+  state.tickerT = 3;
+  state.events = [];
+  return { state, tournament: t, screen: 'match', excite: 0.7 };
 }
 
-function stageFulltime(seed) {
-  const state = createMatch(seed);
-  // Pauses (kickoffs, restarts, half time) do not advance the clock, so step until
-  // the match truly ends rather than for a fixed number of simulated seconds.
-  for (let i = 0; i < 60 * 240 && state.phase !== 'fulltime'; i++) {
-    stepMatch(state, [autopilotInput(state, 0), autopilotInput(state, 1)], DT);
+// Bracket: the Cup draw after both semi-finals — Ember through, the other
+// finalist known, the rain final at the Grand Ember Stadium waiting.
+function stageBracket(seed) {
+  const t = tournamentAtFinal(seed);
+  const fixture = nextFixture(t);
+  const state = fixtureState(t, fixture, seed + 101);
+  state.banner = { text: '', sub: '', timer: 0 };
+  return {
+    state,
+    tournament: t,
+    screen: 'bracket',
+    title: 'Ember League Cup',
+    sub: 'Ember through — one match from the trophy.',
+  };
+}
+
+// Shootout: level at full time in the semi-final, Ember's third kick, 2–1 up
+// on penalties, the aim reticle parked in the top corner.
+function stageShootout(seed) {
+  const t = createTournament(seed);
+  const fixture = nextFixture(t);
+  const state = fixtureState(t, fixture, seed + 7);
+  runUntil(state, (s) => s.time >= 88 && s.phase === 'play');
+  state.score = [1, 1];
+  state.time = 89.6;
+  runUntil(state, (s) => s.phase === 'shootout', 30);
+  const so = state.shootout;
+  so.kicks = [[true, true], [true, false]];
+  so.turnTeam = 0;
+  so.phase = 'aim';
+  so.aimTimer = 0.8;
+  so.shot = null;
+  state.banner = { text: 'PENALTIES', sub: `${teamName(state, 0)} 2–1 ${teamName(state, 1)} · kick 3`, timer: 3 };
+  state.events = [];
+  return { state, tournament: t, screen: 'match', shootAim: { x: 0.8, y: 0.72 }, excite: 0.6 };
+}
+
+// Champions: the final played out for real (seed searched until Ember wins),
+// then the trophy screen with the bracket and the match awards.
+function stageChampion(seed) {
+  for (let k = 0; k < 24; k++) {
+    const t = tournamentAtFinal(seed + k * 13);
+    const fixture = nextFixture(t);
+    const state = fixtureState(t, fixture, seed + k * 13 + 101);
+    runUntil(state, (s) => s.phase === 'fulltime', 300);
+    if (state.winner === 0) {
+      recordPlayerResult(t, {
+        winner: 0,
+        score: [...state.score],
+        pens: state.shootout ? state.shootout.kicks.map((kk) => kk.filter(Boolean).length) : null,
+      });
+      state.banner = { text: '', sub: '', timer: 0 };
+      state.events = [];
+      return {
+        state,
+        tournament: t,
+        screen: 'champion',
+        title: 'CHAMPIONS!',
+        sub: 'Ember Foxes lift the Ember League Cup',
+        excite: 1,
+      };
+    }
   }
-  return { state, ui: { aim: null, excite: 0.6, confetti: makeConfetti(seed, 50) } };
+  return stageCover(seed);
 }
 
 export function stageShot(name, seed = 1) {
-  if (name === 'goal') return stageGoal(seed);
-  if (name === 'press') return stagePress(seed);
-  if (name === 'fulltime') return stageFulltime(seed);
+  if (name === 'bracket') return stageBracket(seed);
+  if (name === 'shootout') return stageShootout(seed);
+  if (name === 'champion') return stageChampion(seed);
   return stageCover(seed);
 }

@@ -63,9 +63,12 @@ export function goalMouthY() {
   return { top: PITCH.cy - PITCH.goalHalf, bottom: PITCH.cy + PITCH.goalHalf };
 }
 
-// Advance a free ball one tick. Returns an event string or null:
+// Advance a free ball one tick. env carries the weather: ballKeep is the ground
+// friction (rain skids farther), windY bends the ball sideways while it rolls.
+// Returns an event string or null:
 // 'goal-left' | 'goal-right' | 'post' | 'out-top' | 'out-bottom' | 'out-left' | 'out-right'
-export function stepFreeBall(ball, dt) {
+export function stepFreeBall(ball, dt, env = { ballKeep: TUNING.ballFriction, windY: 0 }) {
+  if (env.windY) ball.vy += env.windY * dt * (ball.z > 30 ? 0.45 : 1);
   ball.x += ball.vx * dt;
   ball.y += ball.vy * dt;
   if (ball.z > 0 || ball.vz > 0) {
@@ -77,7 +80,7 @@ export function stepFreeBall(ball, dt) {
       ball.vx *= 0.86; ball.vy *= 0.86;
     }
   } else {
-    const keep = Math.pow(TUNING.ballFriction, dt);
+    const keep = Math.pow(env.ballKeep, dt);
     ball.vx *= keep; ball.vy *= keep;
   }
   if (ball.grace > 0) ball.grace -= dt;

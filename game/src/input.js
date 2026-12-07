@@ -37,6 +37,9 @@ export function createInput(canvas) {
         switchPlayer: tapped('q', 'tab'),
         press: held('j'),
         tackle: tapped('k'),
+        skill: tapped('e'),
+        shoot: mouse.clicked || tapped(' '),
+        dive: tapped('a', 'arrowleft') ? -1 : tapped('d', 'arrowright') ? 1 : tapped('s', 'arrowdown') ? 0 : null,
         mentality: tapped('1') ? 0 : tapped('2') ? 1 : tapped('3') ? 2 : -1,
         pause: tapped('p'),
         restart: tapped('r'),
@@ -53,7 +56,8 @@ export function createInput(canvas) {
 export function emptyInput() {
   return {
     moveX: 0, moveY: 0, sprint: false, pass: false, through: false, shootHeld: false,
-    switchPlayer: false, press: false, tackle: false, mentality: -1,
+    switchPlayer: false, press: false, tackle: false, skill: false, shoot: false, dive: null,
+    mentality: -1,
     pause: false, restart: false, mute: false, aimX: 0, aimY: 0,
   };
 }

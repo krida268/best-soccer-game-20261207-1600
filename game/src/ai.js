@@ -15,6 +15,34 @@ export function ownGoalX(state, team) {
   return attackDirOf(state, team) > 0 ? PITCH.x : PITCH.right;
 }
 
+// --- Adaptive lane reading -------------------------------------------------
+// Every completed pass records which third of the pitch the receiver took it in.
+// A defence that sees four or more passes funnelling into one lane starts
+// shading its shape toward that lane, and the ticker tells the player why.
+export function laneOf(y) {
+  const t = (y - PITCH.y) / PITCH.h;
+  return t < 1 / 3 ? 0 : t > 2 / 3 ? 2 : 1;
+}
+
+export function laneCenterY(lane) {
+  return PITCH.y + PITCH.h * (lane === 0 ? 1 / 6 : lane === 2 ? 5 / 6 : 1 / 2);
+}
+
+export function laneName(lane) {
+  return lane === 0 ? 'left flank' : lane === 2 ? 'right flank' : 'middle';
+}
+
+// The lane the defending team has read from the ball team's passing habits.
+export function readLane(state, defTeam) {
+  if (!state.lanes) return -1;
+  const counts = state.lanes[1 - defTeam];
+  const total = counts[0] + counts[1] + counts[2];
+  if (total < 4) return -1;
+  let fav = 0;
+  for (let i = 1; i < 3; i++) if (counts[i] > counts[fav]) fav = i;
+  return counts[fav] / total >= 0.45 ? fav : -1;
+}
+
 // Where a player wants to stand when not directly involved: home shape pulled toward
 // the ball, pushed up or dropped off by mentality, with forwards making runs.
 export function shapeTarget(state, p) {
@@ -42,6 +70,14 @@ export function shapeTarget(state, p) {
     tx = ownGoalX(state, p.team) + dir * 26;
     ty = PITCH.cy + (ball.y - PITCH.cy) * 0.3;
   }
+  // Adaptive defence: shade toward the lane the ball team keeps feeding.
+  if (!weHaveBall && ball.owner && (p.role === 'DF' || p.role === 'MF')) {
+    const fav = readLane(state, p.team);
+    if (fav >= 0) {
+      const shade = p.role === 'DF' ? 0.38 : 0.24;
+      ty += (laneCenterY(fav) - ty) * shade;
+    }
+  }
   tx = Math.max(PITCH.x + 16, Math.min(PITCH.right - 16, tx));
   ty = Math.max(PITCH.y + 16, Math.min(PITCH.bottom - 16, ty));
   return { x: tx, y: ty };
@@ -59,6 +95,7 @@ export function nearestOpponent(state, p) {
 
 export function bestPassTarget(state, owner, aimX, aimY) {
   const dir = attackDirOf(state, owner.team);
+  const covered = readLane(state, 1 - owner.team);
   let best = null, bestScore = -Infinity;
   for (const q of state.players) {
     if (q.team !== owner.team || q === owner || q.role === 'GK') continue;
@@ -68,7 +105,8 @@ export function bestPassTarget(state, owner, aimX, aimY) {
     const align = (dx * (aimX - owner.x) + dy * (aimY - owner.y)) / (d * aimLen);
     const forward = (dx * dir) / d;
     const { dist: oppD } = nearestOpponent(state, q);
-    const score = align * 2.2 + forward * 0.9 + Math.min(oppD, 160) / 160 - d / 900;
+    let score = align * 2.2 + forward * 0.9 + Math.min(oppD, 160) / 160 - d / 900;
+    if (covered >= 0 && laneOf(q.y) === covered) score -= 0.55; // the defence is waiting there
     if (score > bestScore) { bestScore = score; best = q; }
   }
   return best;
@@ -94,6 +132,13 @@ export function carrierDecision(state, owner, rng) {
   const distGoal = Math.abs(gx - owner.x);
   const { dist: pressD } = nearestOpponent(state, owner);
   const laneToGoal = Math.abs(owner.y - PITCH.cy) < 190;
+  // Captains spend their skill when the moment fits it.
+  if (owner.captain && state.skill && state.skill[owner.team].cd <= 0) {
+    const skillId = state.skill[owner.team].id;
+    if (skillId === 'tidal-surge' && distGoal < 440 && pressD < 150) return { type: 'skill' };
+    if (skillId === 'blaze-dash' && distGoal < 520 && pressD > 60) return { type: 'skill' };
+    if (skillId === 'gale-cross' && pressD < 95) return { type: 'skill' };
+  }
   if (distGoal < 310 && laneToGoal && owner.role !== 'GK') {
     const charge = 0.5 + rng() * 0.5;
     const corner = rng() < 0.5 ? -1 : 1;
@@ -137,18 +182,42 @@ export function pressingRoles(state, defendingTeam) {
 export function autopilotInput(state, team) {
   const input = {
     moveX: 0, moveY: 0, sprint: false, pass: false, through: false, shootHeld: false,
-    switchPlayer: false, press: false, tackle: false, mentality: -1,
+    switchPlayer: false, press: false, tackle: false, mentality: -1, skill: false,
     pause: false, restart: false, mute: false, aimX: PITCH.cx, aimY: PITCH.cy,
     autopilot: true,
   };
+  // Shootout autopilot: place corners, dive on a read.
+  if (state.phase === 'shootout' && state.shootout) {
+    const so = state.shootout;
+    if (so.turnTeam === team) {
+      const corners = [-0.85, 0.85, -0.7, 0.72, 0.9];
+      input.aimX = corners[so.kicks[team].length % corners.length];
+      input.aimY = 0.25 + (so.kicks[team].length % 3) * 0.2;
+      input.shoot = so.aimTimer > 0.4;
+    } else {
+      input.dive = [-1, 1, 0, 1, -1][so.kicks[so.turnTeam].length % 5];
+    }
+    return input;
+  }
   const active = state.players.find((p) => p.id === state.activeId[team]);
   if (!active) return input;
   const ball = state.ball;
   const dir = attackDirOf(state, team);
+  // Captains fire their skill off the ball too: dash to close down, wall to hold.
+  if (state.skill && state.skill[team].cd <= 0) {
+    const cap = state.players.find((p) => p.team === team && p.captain);
+    if (cap) {
+      const id = state.skill[team].id;
+      if (id === 'blaze-dash' && ball.owner && ball.owner.team !== team && distance(cap, ball) < 260) input.skill = true;
+      if (id === 'stone-wall' && ball.owner && ball.owner.team !== team && Math.abs(ball.x - ownGoalX(state, team)) < 380) input.skill = true;
+      if (ball.owner === cap && (id === 'tidal-surge' || id === 'gale-cross')) input.skill = true;
+    }
+  }
   if (ball.owner === active) {
     const d = carrierDecision(state, active, state.rng);
     input.aimX = goalX(state, team); input.aimY = PITCH.cy;
-    if (d.type === 'shoot') input.shootHeld = true;
+    if (d.type === 'skill') input.skill = true;
+    else if (d.type === 'shoot') input.shootHeld = true;
     else if (d.type === 'pass') { input.pass = true; input.aimX = d.player.x; input.aimY = d.player.y; }
     else if (d.type === 'through') { input.through = true; }
     else {

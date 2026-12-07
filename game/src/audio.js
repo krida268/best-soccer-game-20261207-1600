@@ -103,6 +103,24 @@ export function createAudio() {
     src.start();
   }
 
+  function skillWhoosh() {
+    if (!ensure() || muted) return;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer(0.5);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(400, t);
+    filter.frequency.exponentialRampToValueAtTime(2400, t + 0.3);
+    filter.Q.value = 1.4;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.22, t + 0.12);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    src.connect(filter).connect(gain).connect(ctx.destination);
+    src.start(t); src.stop(t + 0.55);
+  }
+
   return {
     unlock() { if (ensure() && ctx.state === 'suspended') ctx.resume(); startAmbience(); },
     toggleMute() {
@@ -119,6 +137,11 @@ export function createAudio() {
       else if (event.type === 'save' || event.type === 'post') crowdCheer(false);
       else if (event.type === 'crowdRise' || event.type === 'emberStrike') crowdRise();
       else if (event.type === 'tackle') kick(0.3);
+      else if (event.type === 'skill' || event.type === 'fireSpill' || event.type === 'surgeShrug') skillWhoosh();
+      else if (event.type === 'penGoal') { kick(0.8); crowdCheer(true); }
+      else if (event.type === 'penSave') { kick(0.5); crowdCheer(false); }
+      else if (event.type === 'penMiss') crowdCheer(false);
+      else if (event.type === 'lateGoal') crowdCheer(true);
     },
   };
 }

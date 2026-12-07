@@ -1,29 +1,65 @@
 // Match state machine: clock, halves, goals, restarts, statistics. DOM-free so Node
-// playtests can import and simulate a full ninety seconds.
-import { MENTALITIES, PITCH, TUNING } from './config.js';
+// playtests can import and simulate a full ninety seconds. A match is played
+// between two of the four league kits, in chosen weather at a chosen stadium;
+// knockout draws go to a penalty shootout, captains carry one skill each, and
+// defences learn the lanes the ball team keeps feeding.
+import { MENTALITIES, PITCH, STADIUMS, TEAMS, TUNING, WEATHERS } from './config.js';
 import { makeRng } from './rng.js';
 import { createTeam, movePlayer, moveToward, distance } from './players.js';
 import { createBall, attachToOwner, kickPass, kickShot, stepFreeBall, ballSpeed } from './ball.js';
-import { shapeTarget, carrierDecision, pressingRoles, bestPassTarget, throughTarget, goalX, ownGoalX } from './ai.js';
+import { shapeTarget, carrierDecision, pressingRoles, bestPassTarget, throughTarget, goalX, ownGoalX, laneOf, laneName, readLane } from './ai.js';
+import { createShootout, stepShootout, shootoutBanner } from './shootout.js';
 
-export function createMatch(seed = 1) {
+export function teamName(state, team) {
+  return TEAMS[state.teams[team]].name;
+}
+
+export function teamShort(state, team) {
+  return TEAMS[state.teams[team]].short;
+}
+
+export function captainOf(state, team) {
+  return state.players.find((p) => p.team === team && p.captain);
+}
+
+// The weather as physics: ball friction, boot slide, stamina cost, crosswind.
+export function envFor(state) {
+  const w = WEATHERS[state.weather];
+  const gust = 0.7 + 0.3 * Math.sin(state.time * 0.35);
+  return {
+    ballKeep: w.ballKeep,
+    slide: w.slide,
+    staminaMul: w.staminaMul,
+    windY: w.windBase * state.windDir * gust,
+  };
+}
+
+export function createMatch(seed = 1, opts = {}) {
   const rng = makeRng(seed);
+  const teams = [opts.home ?? 0, opts.away ?? 1];
   const state = {
     rng,
     seed,
+    teams,
+    weather: opts.weather ?? 'clear',
+    stadium: opts.stadium ?? 'ember-dome',
+    knockout: !!opts.knockout,
+    humanTeam: opts.humanTeam ?? 0,
+    stageLabel: opts.stage ?? 'Quick match',
+    windDir: rng() < 0.5 ? -1 : 1,
     time: 0,
     half: 1,
-    phase: 'kickoff',       // kickoff | play | goal | restart | halftime | fulltime
+    phase: 'kickoff',       // kickoff | play | goal | restart | halftime | shootout | fulltime
     phaseTimer: TUNING.kickoffPause,
     attackDir: [1, -1],
     score: [0, 0],
     mentality: [0, 0],
-    players: [...createTeam(0, 1), ...createTeam(1, -1)],
+    players: [...createTeam(0, teams[0], 1), ...createTeam(1, teams[1], -1)],
     ball: createBall(),
     activeId: [3, 13],
     charge: [0, 0],
     chargeHeld: [false, false],
-    banner: { text: 'KICK OFF', sub: 'Ember Foxes vs Tide Rovers', timer: 1.4 },
+    banner: { text: 'KICK OFF', sub: `${TEAMS[teams[0]].name} vs ${TEAMS[teams[1]].name}`, timer: 1.4 },
     restart: null,
     stats: {
       possession: [0, 0], shots: [0, 0], passes: [0, 0], passesDone: [0, 0],
@@ -31,6 +67,17 @@ export function createMatch(seed = 1) {
     },
     events: [],
     lastScorer: -1,
+    winner: null,           // match team 0|1, or -1 for a drawn quick match
+    shootout: null,
+    slowmoT: 0,
+    lanes: [[0, 0, 0], [0, 0, 0]],
+    readShown: [-1, -1],
+    ticker: '',
+    tickerT: 0,
+    lastPass: null,         // { player, team, time } for assist credit
+    fireTrail: [],          // Blaze Dash hazards { x, y, ttl, team }
+    skill: teams.map((kit) => ({ id: TEAMS[kit].skill.id, cd: 0, wallT: 0 })),
+    awards: null,
     // Momentum: chained completed passes build it, losing the ball halves it,
     // standing still on the ball lets it decay. 70+ = Ember Surge, 100 = Ember Strike.
     momentum: [0, 0],
@@ -58,11 +105,12 @@ function setBanner(state, text, sub, seconds = 1.6) {
 
 function resetPositions(state) {
   for (const p of state.players) {
-    const fresh = createTeam(p.team, state.attackDir[p.team])[p.id % 10];
+    const fresh = createTeam(p.team, p.kit, state.attackDir[p.team])[p.id % 10];
     p.x = fresh.x; p.y = fresh.y; p.vx = 0; p.vy = 0;
     p.faceX = state.attackDir[p.team]; p.faceY = 0;
-    p.stumble = 0; p.dive = 0;
+    p.stumble = 0; p.dive = 0; p.dashT = 0; p.surgeT = 0; p.boostT = 0;
   }
+  state.fireTrail = [];
 }
 
 function resetKickoff(state, teamWithBall) {
@@ -82,7 +130,29 @@ function onGoal(state, scoringTeam) {
   state.phaseTimer = TUNING.goalPause;
   state.events.push({ type: 'goal', team: scoringTeam });
   state.events.push({ type: 'whistle', long: false });
-  setBanner(state, 'GOAL!', `${scoringTeam === 0 ? 'Ember Foxes' : 'Tide Rovers'} score — ${state.score[0]}–${state.score[1]}`, TUNING.goalPause);
+  // Credit the scorer, and the assist when a completed pass set the shot up.
+  const scorer = state.ball.lastTouch;
+  if (scorer && scorer.team === scoringTeam) {
+    scorer.stats.goals += 1;
+    const lp = state.lastPass;
+    if (lp && lp.team === scoringTeam && lp.player !== scorer && state.time - lp.time < 7) {
+      lp.player.stats.assists += 1;
+    }
+  }
+  state.lastPass = null;
+  const late = state.time >= TUNING.lateGoalMinute;
+  const level = state.score[0] === state.score[1];
+  const leadChange = Math.abs(state.score[0] - state.score[1]) === 1;
+  if (late) {
+    // Stoppage-time drama: the goal phase plays in slow motion.
+    state.slowmoT = TUNING.slowmoSeconds * TUNING.slowmoFactor;
+    const stunner = level || leadChange;
+    setBanner(state, stunner ? 'STOPPAGE-TIME STUNNER!' : 'LATE GOAL!',
+      `${teamName(state, scoringTeam)} score — ${state.score[0]}–${state.score[1]}`, TUNING.goalPause);
+    state.events.push({ type: 'lateGoal', team: scoringTeam, stunner });
+  } else {
+    setBanner(state, 'GOAL!', `${teamName(state, scoringTeam)} score — ${state.score[0]}–${state.score[1]}`, TUNING.goalPause);
+  }
 }
 
 function onOutOfBounds(state, kind) {
@@ -110,7 +180,7 @@ function onOutOfBounds(state, kind) {
   state.phase = 'restart';
   state.phaseTimer = TUNING.restartPause;
   state.restart = { team: entitled, x: bx, y: by, label };
-  setBanner(state, label, entitled === 0 ? 'Ember Foxes ball' : 'Tide Rovers ball', TUNING.restartPause);
+  setBanner(state, label, `${teamName(state, entitled)} ball`, TUNING.restartPause);
   state.events.push({ type: 'whistle', long: false });
 }
 
@@ -165,6 +235,95 @@ function onTurnover(state, teamLosingBall) {
   state.passChain[teamLosingBall] = 0;
   state.surge[teamLosingBall] = state.momentum[teamLosingBall] >= 70;
   state.strikeArmed[teamLosingBall] = false;
+  state.lastPass = null;
+}
+
+// --- Captain skills ---------------------------------------------------------
+// One skill per captain, on a cooldown: Ember's Blaze Dash leaves a fire trail,
+// Tide's Tidal Surge shrugs off tackles, Gale's Gale Cross switches play in one
+// long ball, Basalt's Stone Wall hardens the defence around its captain.
+export function trySkill(state, team) {
+  const slot = state.skill[team];
+  const cap = captainOf(state, team);
+  if (!cap || slot.cd > 0 || state.phase !== 'play') return false;
+  const kit = TEAMS[state.teams[team]];
+  if (slot.id === 'gale-cross' && state.ball.owner !== cap) return false;
+  slot.cd = kit.skill.cooldown;
+  if (slot.id === 'blaze-dash') {
+    cap.dashT = TUNING.dashSeconds;
+    cap.trailTimer = 0;
+  } else if (slot.id === 'tidal-surge') {
+    cap.surgeT = TUNING.surgeSeconds;
+  } else if (slot.id === 'stone-wall') {
+    slot.wallT = TUNING.wallSeconds;
+  } else if (slot.id === 'gale-cross') {
+    // One long diagonal to the farthest teammate, who takes it at full stride.
+    const mates = state.players.filter((p) => p.team === team && p !== cap && p.role !== 'GK');
+    const target = mates.sort((a, b) => Math.abs(b.y - cap.y) - Math.abs(a.y - cap.y))[0];
+    if (target) {
+      kickPass(state.ball, cap, target.x, target.y, 560, 'through', target);
+      target.boostT = 1.1;
+      state.stats.passes[team] += 1;
+      state.ball.passFromX = cap.x;
+      state.ball.passKind = 'through';
+    }
+  }
+  state.events.push({ type: 'skill', team, id: slot.id });
+  state.ticker = `${cap.name} · ${kit.skill.name}!`;
+  state.tickerT = 2.2;
+  return true;
+}
+
+function tickSkills(state, dt) {
+  for (let team = 0; team < 2; team++) {
+    const slot = state.skill[team];
+    if (slot.cd > 0) slot.cd -= dt;
+    if (slot.wallT > 0) {
+      slot.wallT -= dt;
+      const cap = captainOf(state, team);
+      for (const p of state.players) {
+        if (p.team === team && distance(p, cap) <= TUNING.wallRadius) {
+          p.stamina = Math.min(100, p.stamina + TUNING.staminaRegen * 1.2 * dt);
+        }
+      }
+    }
+    const cap = captainOf(state, team);
+    if (cap && cap.dashT > 0) {
+      cap.trailTimer = (cap.trailTimer || 0) - dt;
+      if (cap.trailTimer <= 0) {
+        cap.trailTimer = 0.05;
+        state.fireTrail.push({ x: cap.x, y: cap.y, ttl: TUNING.fireTrailSeconds, team });
+      }
+    }
+  }
+  // Fire hazards: opponents who run through the trail stumble and spill the ball.
+  state.fireTrail = state.fireTrail.filter((f) => (f.ttl -= dt) > 0);
+  for (const f of state.fireTrail) {
+    for (const p of state.players) {
+      if (p.team === f.team || p.stumble > 0) continue;
+      if (Math.hypot(p.x - f.x, p.y - f.y) < 16) {
+        p.stumble = TUNING.fireStumble;
+        if (state.ball.owner === p) {
+          onTurnover(state, p.team);
+          state.ball.owner = null;
+          state.ball.kind = 'loose';
+          state.ball.vx = p.faceX * 120; state.ball.vy = p.faceY * 120;
+          state.events.push({ type: 'fireSpill', team: f.team });
+        }
+      }
+    }
+  }
+  if (state.tickerT > 0) state.tickerT -= dt;
+  // Announce a fresh lane read once, when a defence first shades a flank.
+  for (let team = 0; team < 2; team++) {
+    const fav = readLane(state, team);
+    if (fav >= 0 && state.readShown[team] !== fav) {
+      state.readShown[team] = fav;
+      state.ticker = `${teamName(state, team)} reads the ${laneName(fav)} — lane covered`;
+      state.tickerT = 3;
+      state.events.push({ type: 'laneRead', team, lane: fav });
+    }
+  }
 }
 
 function doShoot(state, owner, aimX, aimY, charge) {
@@ -191,20 +350,35 @@ function doShoot(state, owner, aimX, aimY, charge) {
     state.ball.ember = false;
   }
   state.stats.shots[team] += 1;
+  owner.stats.shots += 1;
   state.events.push({ type: 'kick', power: 0.5 + charge * 0.5 });
 }
 
-function tryTackle(state, tackler) {
+export function tryTackle(state, tackler) {
   const ball = state.ball;
   if (!ball.owner || ball.owner.team === tackler.team || tackler.tackleCd > 0) return;
+  // Tidal Surge: the carrier rides the challenge and the tackler stumbles.
+  if (ball.owner.surgeT > 0) {
+    tackler.tackleCd = TUNING.tackleCooldown;
+    tackler.stumble = 0.3;
+    state.events.push({ type: 'surgeShrug', team: ball.owner.team });
+    return;
+  }
   tackler.tackleCd = TUNING.tackleCooldown;
   tackler.stamina = Math.max(0, tackler.stamina - 6);
-  if (distance(tackler, ball.owner) <= TUNING.tackleRange) {
+  // Stone Wall: defenders near their captain reach further.
+  let range = TUNING.tackleRange;
+  const slot = state.skill[tackler.team];
+  if (slot.wallT > 0 && distance(tackler, captainOf(state, tackler.team)) <= TUNING.wallRadius) {
+    range += TUNING.wallTackleBonus;
+  }
+  if (distance(tackler, ball.owner) <= range) {
     const victim = ball.owner;
     victim.stumble = 0.55;
     onTurnover(state, victim.team);
     attachToOwner(ball, tackler);
     state.stats.tackles[tackler.team] += 1;
+    tackler.stats.tackles += 1;
     state.events.push({ type: 'tackle', team: tackler.team });
     state.activeId[tackler.team] = tackler.id;
   }
@@ -234,6 +408,8 @@ function collectBall(state) {
       state.stats.passesDone[p.team] += 1;
       state.passChain[p.team] += 1;
       state.bestChain[p.team] = Math.max(state.bestChain[p.team], state.passChain[p.team]);
+      state.lanes[p.team][laneOf(p.y)] += 1;
+      state.lastPass = { player: ball.lastTouch, team: p.team, time: state.time };
       let gain = passKind === 'through' ? 13 : 9;
       const crossedHalf = (fromX - PITCH.cx) * state.attackDir[p.team] < 0 && (p.x - PITCH.cx) * state.attackDir[p.team] > 0;
       if (crossedHalf) gain += 5;
@@ -255,7 +431,7 @@ function keeperLogic(state, gk, dt) {
   const gx = ownGoalX(state, gk.team);
   if (ball.owner === gk) {
     gk.holdTimer = (gk.holdTimer || 0) + dt;
-    moveToward(gk, gx + dir * 40, PITCH.cy, false, dt, true);
+    moveToward(gk, gx + dir * 40, PITCH.cy, false, dt, true, 6, envFor(state));
     if (gk.holdTimer > 1.1) {
       gk.holdTimer = 0;
       const mate = bestPassTarget(state, gk, gk.x + dir * 300, PITCH.cy);
@@ -292,11 +468,12 @@ function keeperLogic(state, gk, dt) {
         state.events.push({ type: 'save', team: gk.team, caught: false });
       }
       state.stats.saves[gk.team] += 1;
+      gk.stats.saves += 1;
     }
     return;
   }
   const t = shapeTarget(state, gk);
-  moveToward(gk, t.x, t.y, false, dt, false);
+  moveToward(gk, t.x, t.y, false, dt, false, 6, envFor(state));
   // Scoop up slow loose balls near the box.
   if (!ball.owner && ball.z < 20 && ballSpeed(ball) < 300 && distance(gk, ball) < 30) {
     attachToOwner(ball, gk);
@@ -305,9 +482,12 @@ function keeperLogic(state, gk, dt) {
 
 function updateTeamAI(state, team, humanInput, dt) {
   const ball = state.ball;
+  const env = envFor(state);
   const active = state.players.find((p) => p.id === state.activeId[team]);
   const { presser, container } = pressingRoles(state, team);
   const mentality = MENTALITIES[state.mentality[team]];
+
+  if (humanInput && humanInput.skill) trySkill(state, team);
 
   for (const p of state.players) {
     if (p.team !== team) continue;
@@ -317,7 +497,7 @@ function updateTeamAI(state, team, humanInput, dt) {
 
     if (isActive && humanInput && !humanInput.autopilot) {
       if (hasBall) {
-        movePlayer(p, humanInput.moveX, humanInput.moveY, humanInput.sprint, dt, true);
+        movePlayer(p, humanInput.moveX, humanInput.moveY, humanInput.sprint, dt, true, env);
         if (humanInput.pass) doPass(state, p, humanInput.aimX, humanInput.aimY, false);
         else if (humanInput.through) doPass(state, p, humanInput.aimX, humanInput.aimY, true);
         if (humanInput.shootHeld) {
@@ -329,13 +509,13 @@ function updateTeamAI(state, team, humanInput, dt) {
         }
       } else if (ball.owner && ball.owner.team !== team) {
         if (humanInput.press) {
-          moveToward(p, ball.owner.x, ball.owner.y, true, dt, false, 10);
+          moveToward(p, ball.owner.x, ball.owner.y, true, dt, false, 10, env);
         } else {
-          movePlayer(p, humanInput.moveX, humanInput.moveY, humanInput.sprint, dt, false);
+          movePlayer(p, humanInput.moveX, humanInput.moveY, humanInput.sprint, dt, false, env);
         }
         if (humanInput.tackle) tryTackle(state, p);
       } else {
-        movePlayer(p, humanInput.moveX, humanInput.moveY, humanInput.sprint, dt, false);
+        movePlayer(p, humanInput.moveX, humanInput.moveY, humanInput.sprint, dt, false, env);
       }
       continue;
     }
@@ -343,18 +523,21 @@ function updateTeamAI(state, team, humanInput, dt) {
     if (hasBall) {
       // AI carrier (or autopilot-driven active player). Fresh receivers dribble first.
       if (p.decisionCd > 0) {
-        moveToward(p, goalX(state, team), PITCH.cy + Math.sin(state.time * 0.8 + p.id) * 50, false, dt, true, 4);
+        moveToward(p, goalX(state, team), PITCH.cy + Math.sin(state.time * 0.8 + p.id) * 50, false, dt, true, 4, env);
         continue;
       }
       const decision = carrierDecision(state, p, state.rng);
-      if (decision.type === 'shoot') {
+      if (decision.type === 'skill') {
+        trySkill(state, team);
+        moveToward(p, goalX(state, team), PITCH.cy, true, dt, true, 4, env);
+      } else if (decision.type === 'shoot') {
         doShoot(state, p, decision.aimX, decision.aimY, decision.charge);
       } else if (decision.type === 'pass') {
         doPass(state, p, decision.player.x, decision.player.y, false);
       } else if (decision.type === 'through') {
         doPass(state, p, decision.x, decision.y, true);
       } else {
-        moveToward(p, decision.x, decision.y, decision.sprint, dt, true, 4);
+        moveToward(p, decision.x, decision.y, decision.sprint, dt, true, 4, env);
       }
       continue;
     }
@@ -362,30 +545,30 @@ function updateTeamAI(state, team, humanInput, dt) {
     if (ball.owner && ball.owner.team !== team) {
       if (p === presser) {
         // Ember Surge: the presser closes down at full sprint (stamina is the brake).
-        moveToward(p, ball.owner.x, ball.owner.y, mentality.press > 0.3 || state.surge[team], dt, false, 12);
+        moveToward(p, ball.owner.x, ball.owner.y, mentality.press > 0.3 || state.surge[team], dt, false, 12, env);
         if (distance(p, ball.owner) < TUNING.tackleRange - 4 && state.rng() < 0.012) tryTackle(state, p);
       } else if (p === container) {
         const gx = ownGoalX(state, team);
-        moveToward(p, (ball.owner.x + gx) / 2, ball.owner.y * 0.6 + PITCH.cy * 0.4, false, dt, false, 10);
+        moveToward(p, (ball.owner.x + gx) / 2, ball.owner.y * 0.6 + PITCH.cy * 0.4, false, dt, false, 10, env);
       } else {
         const t = shapeTarget(state, p);
-        moveToward(p, t.x, t.y, false, dt, false);
+        moveToward(p, t.x, t.y, false, dt, false, 6, env);
       }
       continue;
     }
 
     if (!ball.owner && ball.target === p) {
-      moveToward(p, ball.x + ball.vx * 0.12, ball.y + ball.vy * 0.12, true, dt, false, 4);
+      moveToward(p, ball.x + ball.vx * 0.12, ball.y + ball.vy * 0.12, true, dt, false, 4, env);
       continue;
     }
     if (!ball.owner && ball.kind === 'loose') {
       const sorted = state.players.filter((q) => q.team === team && q.role !== 'GK')
         .sort((a, b) => distance(a, ball) - distance(b, ball));
-      if (sorted[0] === p) { moveToward(p, ball.x, ball.y, true, dt, false, 4); continue; }
+      if (sorted[0] === p) { moveToward(p, ball.x, ball.y, true, dt, false, 4, env); continue; }
     }
     const t = shapeTarget(state, p);
     const sprint = Math.hypot(t.x - p.x, t.y - p.y) > 150;
-    moveToward(p, t.x, t.y, sprint, dt, false);
+    moveToward(p, t.x, t.y, sprint, dt, false, 6, env);
   }
 
   if (humanInput) {
@@ -402,14 +585,25 @@ function updateTeamAI(state, team, humanInput, dt) {
 export function stepMatch(state, inputs, dt) {
   state.events = [];
   if (state.banner.timer > 0) state.banner.timer -= dt;
+  if (state.slowmoT > 0) state.slowmoT -= dt;
   if (state.phase === 'fulltime') return state;
+
+  if (state.phase === 'shootout') {
+    const so = state.shootout;
+    const humanInput = state.humanTeam >= 0 ? inputs[state.humanTeam] : null;
+    stepShootout(so, humanInput, dt, state.rng);
+    for (const ev of so.events) state.events.push(ev);
+    setBanner(state, 'PENALTIES', shootoutBanner(so, [teamName(state, 0), teamName(state, 1)]), 0.5);
+    if (so.phase === 'done') finishMatch(state, so.winner);
+    return state;
+  }
 
   if (state.phase === 'kickoff' || state.phase === 'goal' || state.phase === 'restart' || state.phase === 'halftime') {
     state.phaseTimer -= dt;
     // Players drift back to shape during pauses.
     for (const p of state.players) {
       const t = shapeTarget(state, p);
-      moveToward(p, t.x, t.y, false, dt, state.ball.owner === p);
+      moveToward(p, t.x, t.y, false, dt, state.ball.owner === p, 6, envFor(state));
     }
     if (state.ball.owner) attachToOwner(state.ball, state.ball.owner);
     if (state.phaseTimer <= 0) {
@@ -432,15 +626,20 @@ export function stepMatch(state, inputs, dt) {
     return state;
   }
   if (state.time >= TUNING.matchSeconds) {
-    state.phase = 'fulltime';
-    setBanner(state, 'FULL TIME', `${state.score[0]}–${state.score[1]}`, 99);
-    state.events.push({ type: 'whistle', long: true });
-    state.events.push({ type: 'fulltime' });
+    if (state.knockout && state.score[0] === state.score[1]) {
+      state.phase = 'shootout';
+      state.shootout = createShootout(state.humanTeam);
+      setBanner(state, 'PENALTIES', 'Level at full time — five kicks each', 2.2);
+      state.events.push({ type: 'whistle', long: true });
+      return state;
+    }
+    finishMatch(state, state.score[0] === state.score[1] ? -1 : state.score[0] > state.score[1] ? 0 : 1);
     return state;
   }
 
   updateTeamAI(state, 0, inputs[0], dt);
   updateTeamAI(state, 1, inputs[1], dt);
+  tickSkills(state, dt);
 
   const ball = state.ball;
   if (ball.owner) {
@@ -456,7 +655,7 @@ export function stepMatch(state, inputs, dt) {
       state.stillTimer[team] = 0;
     }
   } else {
-    const ev = stepFreeBall(ball, dt);
+    const ev = stepFreeBall(ball, dt, envFor(state));
     if (ev === 'goal-left' || ev === 'goal-right') {
       const scoringTeam = ev === 'goal-left' ? (state.attackDir[0] < 0 ? 0 : 1) : (state.attackDir[0] > 0 ? 0 : 1);
       onGoal(state, scoringTeam);
@@ -471,6 +670,36 @@ export function stepMatch(state, inputs, dt) {
     }
   }
   return state;
+}
+
+function finishMatch(state, winner) {
+  state.winner = winner;
+  state.phase = 'fulltime';
+  state.awards = computeAwards(state);
+  const pens = state.shootout ? ` · pens ${state.shootout.kicks[0].filter(Boolean).length}–${state.shootout.kicks[1].filter(Boolean).length}` : '';
+  setBanner(state, 'FULL TIME', `${state.score[0]}–${state.score[1]}${pens}`, 99);
+  state.events.push({ type: 'whistle', long: true });
+  state.events.push({ type: 'fulltime' });
+}
+
+// End-of-match honours from the per-player tallies: goals weigh most, then
+// assists, defensive work and ground covered.
+export function computeAwards(state) {
+  const rated = state.players.map((p) => ({
+    player: p,
+    rating: p.stats.goals * 3 + p.stats.assists * 2 + p.stats.tackles * 0.7
+      + p.stats.saves * 1.2 + p.stats.shots * 0.25 + p.distance / 400,
+  }));
+  const pick = (score) => [...state.players].sort((a, b) => score(b) - score(a))[0];
+  const mvp = [...rated].sort((a, b) => b.rating - a.rating)[0];
+  return {
+    mvp: { name: mvp.player.name, team: mvp.player.team, rating: Math.round(mvp.rating * 10) / 10 },
+    topScorer: pick((p) => p.stats.goals),
+    playmaker: pick((p) => p.stats.assists),
+    wall: pick((p) => p.stats.tackles + p.stats.saves),
+    engine: pick((p) => p.distance),
+    bestChain: Math.max(state.bestChain[0], state.bestChain[1]),
+  };
 }
 
 export function possessionPercent(state) {
