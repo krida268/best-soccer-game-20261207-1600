@@ -6,7 +6,16 @@
 
 A 5v5 top-down soccer game where ninety seconds is ninety minutes. Chain passes. Build momentum. Strike with fire.
 
-You coach the **Ember Foxes** against the AI **Tide Rovers** on a full striped pitch with crowd stands, floodlights, diving keepers, post bounces, throw-ins, corners and goal kicks. Two 45-second halves, sides switch at half time, and the full-time screen grades possession, shots, passes, tackles, your best pass chain and your Ember Strikes.
+You coach the **Ember Foxes** in a four-team league — Tide Rovers, Gale Harriers and Basalt Bulls — on striped pitches with crowd stands, floodlights, diving keepers, post bounces, throw-ins, corners and goal kicks. Two 45-second halves, sides switch at half time, and every match ends with graded statistics and individual awards.
+
+## The Ember League Cup
+
+- **Tournament mode:** a four-team knockout. Beat Gale in a crosswind semi-final at Skyport Arena, then win a rain-soaked final at the Grand Ember Stadium against whoever survives Tide vs Basalt (simulated with the same engine). The bracket tracks every result.
+- **Captain skills (E, cooldowns):** Kael's **Blaze Dash** leaves a fire trail that stumbles opponents; Maris's **Tidal Surge** shrugs off tackles; Siro's **Gale Cross** switches play in one long ball; Rook's **Stone Wall** extends his defence's tackle reach.
+- **Weather physics:** rain makes the ball skid and boots slide; a crosswind bends free balls sideways. Each stadium repaints the pitch, stands and advertising boards.
+- **Adaptive defence:** feed one flank too often and the AI shades its shape toward that lane — the ticker calls the read, and your pass choices have to adapt.
+- **Stoppage-time drama:** goals from the 80th minute play in slow motion; a late equaliser or winner is a "Stoppage-Time Stunner". Drawn knockout matches go to a **penalty shootout** — aim with the mouse, dive with A/D.
+- **Awards:** MVP, Top Scorer, Playmaker, The Wall and Engine, from per-player goals, assists, tackles, saves and distance covered.
 
 ## The Momentum mechanic
 
@@ -28,6 +37,8 @@ Every completed pass feeds your **Momentum** bar (+8, +4 extra for a pass that c
 | J (defending) | Press the ball carrier |
 | K (defending) | Tackle (cooldown) |
 | Q or Tab | Switch player |
+| E | Captain skill (Blaze Dash for Ember) |
+| Mouse + click / A·D | Penalties: aim and shoot / dive left·right |
 | 1 / 2 / 3 | Mentality: Balanced / Attack / Counter |
 | P | Pause |
 | R | Restart |
