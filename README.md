@@ -10,6 +10,9 @@ You coach the **Ember Foxes** in a four-team league — Tide Rovers, Gale Harrie
 
 ## The Ember League Cup
 
+- **Career Season (new):** an eight-round league campaign. Play one match per round while the other two clubs settle theirs with the same engine, so the table moves without you. After every round the **transfer window** opens — sign one of three free agents (pace, keeper coaching, engine, finisher, metronome, wall) and the squad keeps that edge all season. Rivals sharpen from round six. Finish top after round eight to lift the Season Shield; the season Golden Boot runs across every fixture.
+- **Star moves (F):** the **rainbow flick** pops the ball over the nearest defender and bursts past while he turns; press F mid-shot-charge for the **rabona**, a wrapped-leg strike that bends late and fools the keeper's read. Both feed Momentum and the commentary loses its mind.
+- **Goal replays:** every goal replays its last seconds in letterboxed slow motion with a broadcast replay bug before kickoff.
 - **Tournament mode:** a four-team knockout. Beat Gale in a crosswind semi-final at Skyport Arena, then win a rain-soaked final at the Grand Ember Stadium against whoever survives Tide vs Basalt (simulated with the same engine). The bracket tracks every result.
 - **Captain skills (E, cooldowns):** Kael's **Blaze Dash** leaves a fire trail that stumbles opponents; Maris's **Tidal Surge** shrugs off tackles; Siro's **Gale Cross** switches play in one long ball; Rook's **Stone Wall** extends his defence's tackle reach.
 - **Weather physics:** rain makes the ball skid and boots slide; a crosswind bends free balls sideways. Each stadium repaints the pitch, stands and advertising boards.
@@ -38,6 +41,7 @@ Every completed pass feeds your **Momentum** bar (+8, +4 extra for a pass that c
 | K (defending) | Tackle (cooldown) |
 | Q or Tab | Switch player |
 | E | Captain skill (Blaze Dash for Ember) |
+| F | Star move: rainbow flick on the dribble, rabona while charging a shot |
 | Mouse + click / A·D | Penalties: aim and shoot / dive left·right |
 | 1 / 2 / 3 | Mentality: Balanced / Attack / Counter |
 | P | Pause |
