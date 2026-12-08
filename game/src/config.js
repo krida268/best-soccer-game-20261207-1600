@@ -57,12 +57,13 @@ export const WEATHERS = {
   wind: { id: 'wind', label: 'Crosswind', ballKeep: 0.55, slide: 0.08, staminaMul: 1, windBase: 95 },
 };
 
-// Stadium themes: pitch tint, stand paint and board colours per tournament stage.
+// Stadium themes: pitch tint, stand paint, board colours and the night sky
+// above the far stand, per tournament stage.
 export const STADIUMS = {
-  'ember-dome': { id: 'ember-dome', name: 'Ember Dome', stripeA: '#2f9e44', stripeB: '#27853a', stand: '#1e293b', standTrim: '#f97316', board: '#7c2d12' },
-  'skyport': { id: 'skyport', name: 'Skyport Arena', stripeA: '#34a853', stripeB: '#2b8a44', stand: '#172554', standTrim: '#38bdf8', board: '#075985' },
-  'storm-bowl': { id: 'storm-bowl', name: 'Storm Bowl', stripeA: '#2b7a4b', stripeB: '#22633d', stand: '#111827', standTrim: '#64748b', board: '#334155' },
-  'grand-ember': { id: 'grand-ember', name: 'Grand Ember Stadium', stripeA: '#33a34a', stripeB: '#2a8a3e', stand: '#291407', standTrim: '#fbbf24', board: '#92400e' },
+  'ember-dome': { id: 'ember-dome', name: 'Ember Dome', stripeA: '#2f9e44', stripeB: '#27853a', stand: '#1e293b', standTrim: '#f97316', board: '#7c2d12', skyTop: '#0b1e3a', skyBottom: '#1d4e5f', stars: 90 },
+  'skyport': { id: 'skyport', name: 'Skyport Arena', stripeA: '#34a853', stripeB: '#2b8a44', stand: '#172554', standTrim: '#38bdf8', board: '#075985', skyTop: '#081a33', skyBottom: '#155e75', stars: 130 },
+  'storm-bowl': { id: 'storm-bowl', name: 'Storm Bowl', stripeA: '#2b7a4b', stripeB: '#22633d', stand: '#111827', standTrim: '#64748b', board: '#334155', skyTop: '#0a0f1e', skyBottom: '#243447', stars: 40 },
+  'grand-ember': { id: 'grand-ember', name: 'Grand Ember Stadium', stripeA: '#33a34a', stripeB: '#2a8a3e', stand: '#291407', standTrim: '#fbbf24', board: '#92400e', skyTop: '#160b2e', skyBottom: '#4a2c14', stars: 110 },
 };
 
 // Home shape per role, as fractions of pitch width (attacking +x) and height.
@@ -116,8 +117,12 @@ export const TUNING = {
   slowmoFactor: 0.35,
 };
 
+// Tactics the player switches with 1/2/3. push slides the whole shape up or
+// back the pitch; press sets how hungrily the nearest defender closes down.
+// Attacking sends a second presser and holds a high line; Defensive drops
+// the line, contains instead of lunging, and protects the box.
 export const MENTALITIES = [
-  { id: 'balanced', label: 'Balanced', push: 0.0, press: 0.5 },
-  { id: 'attack', label: 'Attack', push: 0.14, press: 0.85 },
-  { id: 'counter', label: 'Counter', push: -0.12, press: 0.25 },
+  { id: 'balanced', label: 'Balanced', push: 0.0, press: 0.5, secondPress: false, contain: false },
+  { id: 'attacking', label: 'Attacking', push: 0.15, press: 0.9, secondPress: true, contain: false },
+  { id: 'defensive', label: 'Defensive', push: -0.14, press: 0.2, secondPress: false, contain: true },
 ];

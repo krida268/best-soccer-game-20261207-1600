@@ -5,6 +5,7 @@
 // and the champions screen with the match awards.
 import { PITCH } from './config.js';
 import { createMatch, stepMatch, trySkill, captainOf, teamName } from './match.js';
+import { commentaryOn } from './commentary.js';
 import { autopilotInput } from './ai.js';
 import { createTournament, nextFixture, recordPlayerResult } from './tournament.js';
 
@@ -34,7 +35,16 @@ function fixtureState(tournament, fixture, seed) {
 // A tournament where Ember has already beaten Gale 2–1 in the semi-final.
 function tournamentAtFinal(seed) {
   const t = createTournament(seed);
-  recordPlayerResult(t, { winner: 0, score: [2, 1], pens: null });
+  recordPlayerResult(t, {
+    winner: 0,
+    score: [2, 1],
+    pens: null,
+    scorers: [
+      { name: 'Kael', kit: 0, minute: 34, assistName: 'Joss' },
+      { name: 'Siro', kit: 2, minute: 58, assistName: null },
+      { name: 'Rian', kit: 0, minute: 71, assistName: 'Kael' },
+    ],
+  });
   return t;
 }
 
@@ -48,6 +58,12 @@ function stageCover(seed) {
   runUntil(state, (s) => s.time >= 84 && s.phase === 'play');
   // Frame the moment: 2–1, late, Kael carrying down the right with the dash lit.
   state.score = [2, 1];
+  state.scorers = [
+    { name: 'Kael', team: 0, minute: 34, assistName: 'Joss' },
+    { name: state.players.find((p) => p.team === 1 && p.role === 'FW').name, team: 1, minute: 58, assistName: null },
+    { name: 'Rian', team: 0, minute: 71, assistName: 'Kael' },
+  ];
+  state.stats.possession = [52, 34];
   state.time = 86.4;
   state.half = 2;
   const kael = captainOf(state, 0);
@@ -81,6 +97,9 @@ function stageCover(seed) {
   state.banner = { text: '', sub: '', timer: 0 };
   state.ticker = 'Kael · Blaze Dash!';
   state.tickerT = 3;
+  state.commentary.current = 'Kael drives at the defence — the crowd rises!';
+  state.commentary.currentT = 4;
+  state.mentality[0] = 1; // Attacking, as a team chasing a third goal would be
   state.events = [];
   return { state, tournament: t, screen: 'match', excite: 0.7 };
 }
@@ -122,6 +141,24 @@ function stageShootout(seed) {
   return { state, tournament: t, screen: 'match', shootAim: { x: 0.8, y: 0.72 }, excite: 0.6 };
 }
 
+// Half time: the interval stat screen — possession, shots, pass accuracy and
+// the scorers so far. Seeds are searched until the first half produced a goal.
+function stageHalftime(seed) {
+  for (let k = 0; k < 24; k++) {
+    const t = tournamentAtFinal(seed + k * 7);
+    const fixture = nextFixture(t);
+    const state = fixtureState(t, fixture, seed + k * 7 + 101);
+    runUntil(state, (s) => s.phase === 'halftime', 120);
+    if (state.phase === 'halftime' && state.scorers.length >= 1) {
+      state.phaseTimer = 99; // hold the interval screen for the camera
+      state.banner = { text: '', sub: '', timer: 0 };
+      state.events = [];
+      return { state, tournament: t, screen: 'match', excite: 0.35 };
+    }
+  }
+  return stageCover(seed);
+}
+
 // Champions: the final played out for real (seed searched until Ember wins),
 // then the trophy screen with the bracket and the match awards.
 function stageChampion(seed) {
@@ -135,6 +172,9 @@ function stageChampion(seed) {
         winner: 0,
         score: [...state.score],
         pens: state.shootout ? state.shootout.kicks.map((kk) => kk.filter(Boolean).length) : null,
+        scorers: state.scorers.map((g) => ({
+          name: g.name, kit: state.teams[g.team], minute: g.minute, assistName: g.assistName,
+        })),
       });
       state.banner = { text: '', sub: '', timer: 0 };
       state.events = [];
@@ -153,6 +193,7 @@ function stageChampion(seed) {
 
 export function stageShot(name, seed = 1) {
   if (name === 'bracket') return stageBracket(seed);
+  if (name === 'halftime') return stageHalftime(seed);
   if (name === 'shootout') return stageShootout(seed);
   if (name === 'champion') return stageChampion(seed);
   return stageCover(seed);

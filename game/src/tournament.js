@@ -22,6 +22,10 @@ export function simulateMatch(seed, home, away, weather = 'clear', stadium = 'em
     pens: state.shootout ? [state.shootout.kicks[0].filter(Boolean).length, state.shootout.kicks[1].filter(Boolean).length] : null,
     stats: state.stats,
     awards: state.awards,
+    // Scorer list with kit indices, for the bracket and the Golden Boot race.
+    scorers: state.scorers.map((g) => ({
+      name: g.name, kit: state.teams[g.team], minute: g.minute, assistName: g.assistName,
+    })),
   };
 }
 
@@ -101,12 +105,49 @@ function scoreText(fixture, teamNames) {
   return `${teamNames[fixture.home]} ${r.score[0]}–${r.score[1]} ${teamNames[fixture.away]}${pens}`;
 }
 
+// "Kael 34', Maris 71'" for one fixture, or '' before it is played.
+export function scorersText(fixture) {
+  if (!fixture.result || !fixture.result.scorers || fixture.result.scorers.length === 0) return '';
+  const parts = fixture.result.scorers.map((g) => `${g.name} ${g.minute}'`);
+  if (parts.length > 5) return `${parts.slice(0, 5).join(', ')} …`;
+  return parts.join(', ');
+}
+
+// The Golden Boot race across every played fixture: goals, then assists,
+// then the earlier first goal. Returns up to five { name, kit, goals, assists }.
+export function topScorers(t, limit = 5) {
+  const table = new Map();
+  const fixtures = [...t.semis, t.final];
+  for (const fixture of fixtures) {
+    if (!fixture.result || !fixture.result.scorers) continue;
+    for (const g of fixture.result.scorers) {
+      const key = `${g.kit}:${g.name}`;
+      const row = table.get(key) || { name: g.name, kit: g.kit, goals: 0, assists: 0, firstMinute: 999 };
+      row.goals += 1;
+      row.firstMinute = Math.min(row.firstMinute, g.minute);
+      table.set(key, row);
+      if (g.assistName) {
+        const aKey = `${g.kit}:${g.assistName}`;
+        const aRow = table.get(aKey) || { name: g.assistName, kit: g.kit, goals: 0, assists: 0, firstMinute: 999 };
+        aRow.assists += 1;
+        table.set(aKey, aRow);
+      }
+    }
+  }
+  return [...table.values()]
+    .filter((r) => r.goals > 0)
+    .sort((a, b) => b.goals - a.goals || b.assists - a.assists || a.firstMinute - b.firstMinute)
+    .slice(0, limit);
+}
+
 // Bracket rows for the overlay: both semis, the final, and the champion when known.
+// Played fixtures carry their scorers; the Golden Boot race rides along once
+// anyone has scored.
 export function bracketLines(t, teamNames) {
   const row = (stage, fixture, detail) => ({
     stage,
     match: scoreText(fixture, teamNames),
-    detail: detail || `${fixture.weather} · ${fixture.stadium.replace(/-/g, ' ')}`,
+    detail: detail || scorersText(fixture) || `${fixture.weather} · ${fixture.stadium.replace(/-/g, ' ')}`,
   });
   const lines = [
     row('Semi-final 1', t.semis[0]),
@@ -115,5 +156,13 @@ export function bracketLines(t, teamNames) {
   if (t.final.home !== null) lines.push(row('Final', t.final));
   else lines.push({ stage: 'Final', match: 'Winners meet', detail: 'rain · grand ember stadium' });
   if (t.champion !== null) lines.push({ stage: 'Champions', match: teamNames[t.champion], detail: 'Ember League Cup' });
+  const boot = topScorers(t, 3);
+  if (boot.length > 0) {
+    lines.push({
+      stage: 'Golden Boot',
+      match: boot.map((r) => `${r.name} ${r.goals}`).join(' · '),
+      detail: boot.map((r) => teamNames[r.kit]).join(' · '),
+    });
+  }
   return lines;
 }
