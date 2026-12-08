@@ -10,34 +10,8 @@
 <main id="wrap">
   <canvas id="stage" width="1024" height="640"></canvas>
 
-  <section id="scoreboard" aria-label="Scoreboard">
-    <div id="score-row">
-      <span id="score-line">EMBER 0–0 TIDE</span>
-      <span id="clock">00:00</span>
-    </div>
-    <div id="momentum-row">
-      <span id="momentum-label">MOMENTUM</span>
-      <div id="momentum-track"><div id="momentum-fill"></div></div>
-      <span id="momentum-value">0</span>
-    </div>
-    <div id="chain-line"></div>
-    <div id="stamina-row">
-      <span>STAMINA</span>
-      <div id="stamina-track"><div id="stamina-fill"></div></div>
-    </div>
-    <div id="skill-row">
-      <span id="skill-label">SKILL · E</span>
-      <div id="skill-track"><div id="skill-fill"></div></div>
-      <span id="skill-name">Blaze Dash</span>
-    </div>
-    <div id="mentality-line">Mentality: Balanced (1/2/3)</div>
-    <div id="stage-line">Quick match · Ember Dome · Clear</div>
-    <div id="shootout-dots" hidden></div>
-    <div id="ticker-line"></div>
-  </section>
-
   <div id="banner"><div id="banner-text"></div><div id="banner-sub"></div></div>
-  <div id="charge-wrap"><div id="charge-fill"></div></div>
+  <div id="shootout-dots" hidden></div>
 
   <section id="overlay">
     <h1 id="overlay-title">Ember League: Ninety Seconds</h1>
@@ -54,7 +28,8 @@
     <span><b>WASD</b> move</span><span><b>Shift</b> sprint</span><span><b>Mouse</b> aim</span>
     <span><b>J / Click</b> pass · press</span><span><b>K</b> through ball · tackle</span>
     <span><b>Hold L / Space</b> charge shot</span><span><b>Q</b> switch</span>
-    <span><b>E</b> captain skill</span><span><b>1/2/3</b> mentality</span><span><b>P</b> pause</span><span><b>R</b> restart</span><span><b>M</b> mute</span>
+    <span><b>E</b> captain skill</span><span><b>1</b> Balanced <b>2</b> Attacking <b>3</b> Defensive</span>
+    <span><b>P</b> pause</span><span><b>R</b> restart</span><span><b>M</b> mute</span>
   </footer>
 </main>
 <script type="module" src="src/main.js"></script>
