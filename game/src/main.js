@@ -11,6 +11,7 @@ import { render, buildCrowd, unprojectPoint } from './render.js';
 import { createInput, emptyInput } from './input.js';
 import { createAudio } from './audio.js';
 import { createTournament, nextFixture, recordPlayerResult, quickFixture, bracketLines, topScorers } from './tournament.js';
+import { createCareer, careerFixture, recordCareerResult, takeSigning, tableLines, lastRoundLine, seasonTopScorers, emberPosition, SIGNINGS, SEASON_ROUNDS } from './career.js';
 import { stageShot } from './shots.js';
 
 const canvas = document.getElementById('stage');
@@ -27,6 +28,7 @@ const els = {
   bracket: document.getElementById('bracket'),
   overlayBtn: document.getElementById('overlay-btn'),
   overlayBtn2: document.getElementById('overlay-btn2'),
+  overlayBtn3: document.getElementById('overlay-btn3'),
 };
 
 const input = createInput(canvas);
@@ -44,7 +46,8 @@ const ui = {
 
 let state = null;
 let tournament = null;
-let screen = 'menu';       // menu | bracket | match | awards | champion
+let career = null;
+let screen = 'menu';       // menu | bracket | match | awards | champion | career | transfer
 let paused = false;
 let seedBase = 20261208;
 let lastExciteKick = 0;
@@ -58,11 +61,14 @@ function fixtureMatch(fixture, seed) {
     knockout: fixture.knockout,
     humanTeam: 0,
     stage: fixture.stage,
+    buffs: fixture.buffs || null,
+    buffsAway: fixture.buffsAway || null,
   });
 }
 
 function startQuickMatch() {
   tournament = null;
+  career = null;
   ui.trophy = null;
   seedBase += 17;
   state = fixtureMatch(quickFixture(seedBase), seedBase);
@@ -73,8 +79,74 @@ function startQuickMatch() {
 function startTournament() {
   seedBase += 31;
   ui.trophy = null;
+  career = null;
   tournament = createTournament(seedBase);
   showBracket('Ember League Cup', 'Four teams. One trophy. Ninety seconds a match.');
+}
+
+// --- Career Season -------------------------------------------------------------
+function startCareer() {
+  seedBase += 47;
+  ui.trophy = null;
+  tournament = null;
+  career = createCareer(seedBase);
+  showCareerTable('Ember League Season', `Eight rounds. Sign a star each window. Finish top to lift the Shield.`);
+}
+
+function careerRowsHtml() {
+  const names = TEAMS.map((t) => t.name);
+  const rows = tableLines(career, names)
+    .map((row) => `<div class="bracket-row"><span class="bracket-stage">${row.stage}</span><span class="bracket-match">${row.match}</span><span class="bracket-detail">${row.detail}</span></div>`);
+  const boot = seasonTopScorers(career, 3);
+  if (boot.length) {
+    rows.push(`<div class="bracket-row"><span class="bracket-stage">Boot</span><span class="bracket-match">${boot.map((r) => `${r.name} ${r.goals}`).join(' · ')}</span><span class="bracket-detail">${boot.map((r) => names[r.kit]).join(' · ')}</span></div>`);
+  }
+  return rows.join('');
+}
+
+function showCareerTable(title, sub) {
+  screen = 'career';
+  els.overlayTitle.textContent = title;
+  els.overlaySub.textContent = sub;
+  els.overlayStats.innerHTML = career.fixtures.length
+    ? `<p>${lastRoundLine(career, TEAMS.map((t) => t.name))}</p><p>Ember sit ${emberPosition(career)}${['st', 'nd', 'rd', 'th'][emberPosition(career) - 1]} of 4${career.signings.length ? ` · signed: ${career.signings.map((id) => (SIGNINGS.find((s) => s.id === id) || {}).name?.split(',')[0] || id).join(', ')}` : ''}</p>`
+    : '<p>Round 1: Tide Rovers at the Ember Dome. Win and the window opens.</p>';
+  els.bracket.hidden = false;
+  els.bracket.innerHTML = careerRowsHtml();
+  const fixture = careerFixture(career);
+  els.overlayBtn.textContent = fixture ? `Play round ${career.round + 1} vs ${TEAMS[fixture.away].short}` : 'New season';
+  els.overlayBtn2.textContent = 'Quick match';
+  els.overlayBtn3.textContent = 'Ember League Cup';
+  els.overlay.classList.add('show');
+}
+
+function playCareerFixture() {
+  const fixture = careerFixture(career);
+  if (!fixture) { startCareer(); return; }
+  state = fixtureMatch(fixture, career.seed + career.round * 131 + 7);
+  screen = 'match';
+  hideOverlay();
+}
+
+function showTransfer() {
+  screen = 'transfer';
+  els.overlayTitle.textContent = 'Transfer window';
+  els.overlaySub.textContent = `Round ${career.round} done — Ember sit ${emberPosition(career)}${['st', 'nd', 'rd', 'th'][emberPosition(career) - 1]}. Sign one free agent for the rest of the season.`;
+  els.overlayStats.innerHTML = career.offers
+    .map((o) => `<p><b>${o.name}</b> — ${o.blurb}</p>`)
+    .join('');
+  els.bracket.hidden = false;
+  els.bracket.innerHTML = careerRowsHtml();
+  const btns = [els.overlayBtn, els.overlayBtn2, els.overlayBtn3];
+  career.offers.forEach((o, i) => { if (btns[i]) btns[i].textContent = `Sign ${o.name.split(',')[0]}`; });
+  els.overlay.classList.add('show');
+}
+
+function pickSigning(index) {
+  const offer = career.offers[index];
+  if (!offer) return;
+  takeSigning(career, offer.id);
+  showCareerTable('Ember League Season', `${offer.name} signs — ${offer.blurb.toLowerCase()}. Round ${career.round + 1} awaits.`);
 }
 
 function playFixture() {
@@ -103,6 +175,7 @@ function showBracket(title, sub) {
   const fixture = nextFixture(tournament);
   els.overlayBtn.textContent = fixture ? `Play ${fixture.stage}` : 'Play again';
   els.overlayBtn2.textContent = 'Quick match';
+  els.overlayBtn3.textContent = 'Career Season';
   els.overlay.classList.add('show');
 }
 
@@ -126,7 +199,7 @@ function statsHtml(state) {
     ? `<p>Penalties: <b>${state.shootout.kicks[0].filter(Boolean).length}–${state.shootout.kicks[1].filter(Boolean).length}</b></p>` : '';
   const scorers = snap.scorers.length
     ? `<p class="scorers">Scorers: ${snap.scorers.map((g) => `${g.name} ${g.minute}'`).join(' · ')}</p>` : '';
-  const boot = tournament ? topScorers(tournament, 3) : [];
+  const boot = tournament ? topScorers(tournament, 3) : career ? seasonTopScorers(career, 3) : [];
   const bootLine = boot.length
     ? `<p>Golden Boot race: <b>${boot.map((r) => `${r.name} ${r.goals}`).join(' · ')}</b></p>` : '';
   return `<p>Possession ${snap.possession[0]}%–${snap.possession[1]}% · Shots ${snap.shots[0]}–${snap.shots[1]} · Pass accuracy ${snap.passAccuracy[0]}%–${snap.passAccuracy[1]}%</p>`
@@ -138,6 +211,43 @@ function onFullTime() {
   const won = state.winner === 0;
   ui.excite = won ? 1 : 0.2;
   if (won) spawnConfetti();
+  if (career) {
+    recordCareerResult(career, {
+      winner: state.winner,
+      score: [...state.score],
+      pens: null,
+      scorers: state.scorers.map((g) => ({
+        name: g.name, kit: state.teams[g.team], minute: g.minute, assistName: g.assistName,
+      })),
+    });
+    if (career.champion !== null) {
+      screen = 'champion';
+      ui.trophy = career.champion;
+      els.overlayTitle.textContent = career.champion === 0 ? 'SEASON CHAMPIONS!' : `${TEAMS[career.champion].name} win the Season`;
+      els.overlaySub.textContent = career.champion === 0
+        ? 'Ember Foxes top the table and lift the Season Shield'
+        : `Ember finish ${emberPosition(career)}${['st', 'nd', 'rd', 'th'][emberPosition(career) - 1]} — build again next season?`;
+      els.bracket.hidden = false;
+      els.bracket.innerHTML = careerRowsHtml();
+      els.overlayStats.innerHTML = statsHtml(state);
+      els.overlayBtn.textContent = 'New season';
+      els.overlayBtn2.textContent = 'Quick match';
+      els.overlayBtn3.textContent = 'Ember League Cup';
+      els.overlay.classList.add('champion-mode');
+      els.overlay.classList.add('show');
+      return;
+    }
+    screen = 'awards';
+    els.overlayTitle.textContent = state.winner === -1 ? 'Points shared' : won ? 'Three points!' : 'Full time';
+    els.overlaySub.textContent = `${teamName(state, 0)} ${state.score[0]}–${state.score[1]} ${teamName(state, 1)} · Ember sit ${emberPosition(career)}${['st', 'nd', 'rd', 'th'][emberPosition(career) - 1]} of 4`;
+    els.overlayStats.innerHTML = statsHtml(state);
+    els.bracket.hidden = true;
+    els.overlayBtn.textContent = 'Transfer window';
+    els.overlayBtn2.textContent = 'League table';
+    els.overlayBtn3.textContent = 'Quick match';
+    els.overlay.classList.add('show');
+    return;
+  }
   if (tournament) {
     recordPlayerResult(tournament, {
       winner: state.winner,
@@ -182,21 +292,36 @@ function onFullTime() {
   els.bracket.hidden = true;
   els.overlayBtn.textContent = 'Play again';
   els.overlayBtn2.textContent = 'Ember League Cup';
+  els.overlayBtn3.textContent = 'Career Season';
   els.overlay.classList.add('show');
 }
 
 els.overlayBtn.addEventListener('click', () => {
   audio.unlock();
-  if (screen === 'menu') startQuickMatch();
+  if (screen === 'transfer') pickSigning(0);
+  else if (screen === 'career') playCareerFixture();
+  else if (screen === 'menu') startQuickMatch();
   else if (screen === 'bracket') playFixture();
+  else if (screen === 'awards' && career) showTransfer();
   else if (screen === 'awards' && tournament) showBracket('Ember League Cup', nextFixture(tournament) ? 'One match from the trophy.' : '');
+  else if (screen === 'champion' && career) startCareer();
   else if (screen === 'champion') startTournament();
   else startQuickMatch();
 });
 els.overlayBtn2.addEventListener('click', () => {
   audio.unlock();
-  if (screen === 'bracket' || screen === 'champion' || (screen === 'awards' && tournament)) startQuickMatch();
+  if (screen === 'transfer') pickSigning(1);
+  else if (screen === 'career') startQuickMatch();
+  else if (screen === 'awards' && career) showCareerTable('Ember League Season', 'The table after the round — the window is still open.');
+  else if (screen === 'bracket' || screen === 'champion' || (screen === 'awards' && tournament)) startQuickMatch();
   else startTournament();
+});
+els.overlayBtn3.addEventListener('click', () => {
+  audio.unlock();
+  if (screen === 'transfer') pickSigning(2);
+  else if (screen === 'career') startTournament();
+  else if (screen === 'awards' && career) startQuickMatch();
+  else startCareer();
 });
 
 function spawnConfetti() {
@@ -304,7 +429,8 @@ function frame(ts) {
       ui.aim = worldAim;
       if (human.pause) paused = true;
       if (human.restart) {
-        if (tournament) playFixture(); else startQuickMatch();
+        if (career) playCareerFixture();
+        else if (tournament) playFixture(); else startQuickMatch();
         break;
       }
       if (human.mute) audio.toggleMute();
@@ -340,7 +466,12 @@ if (shotName) {
   const staged = stageShot(shotName, 20261208);
   state = staged.state;
   tournament = staged.tournament || null;
-  if (staged.screen === 'bracket' && tournament) {
+  career = staged.career || null;
+  if (staged.screen === 'career' && career) {
+    showCareerTable(staged.title || 'Ember League Season', staged.sub || '');
+  } else if (staged.screen === 'transfer' && career) {
+    showTransfer();
+  } else if (staged.screen === 'bracket' && tournament) {
     showBracket(staged.title || 'Ember League Cup', staged.sub || '');
   } else if (staged.screen === 'champion' && tournament) {
     screen = 'champion';
@@ -372,7 +503,7 @@ if (shotName) {
   idleState = stageShot('cover', 20261208).state;
   state = idleState;
   els.overlayTitle.textContent = 'Ember League: Ninety Seconds';
-  els.overlaySub.textContent = 'Chain passes. Build momentum. Lift the Cup.';
+  els.overlaySub.textContent = 'Chain passes. Flick it over them. Win the Cup — or the whole Season.';
   els.overlayBtn.textContent = 'Quick match';
   els.overlayBtn2.textContent = 'Ember League Cup';
   els.overlay.classList.add('show');

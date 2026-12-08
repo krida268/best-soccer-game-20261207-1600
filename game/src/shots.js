@@ -4,10 +4,11 @@
 // burning (cover), the four-team bracket, a penalty shootout under pressure,
 // and the champions screen with the match awards.
 import { PITCH } from './config.js';
-import { createMatch, stepMatch, trySkill, captainOf, teamName } from './match.js';
+import { createMatch, stepMatch, trySkill, tryStarMove, captainOf, teamName } from './match.js';
 import { commentaryOn } from './commentary.js';
 import { autopilotInput } from './ai.js';
 import { createTournament, nextFixture, recordPlayerResult } from './tournament.js';
+import { createCareer, careerFixture, recordCareerResult, takeSigning } from './career.js';
 
 const DT = 1 / 60;
 
@@ -191,10 +192,92 @@ function stageChampion(seed) {
   return stageCover(seed);
 }
 
+// Career table: five rounds in, Ember top by a point, two signings on the
+// books and the Golden Boot race alive. The season in one frame.
+function stageCareer(seed) {
+  const career = createCareer(seed);
+  const scripted = [
+    { score: [2, 1], scorers: [{ name: 'Kael', kit: 0, minute: 34, assistName: 'Joss' }, { name: 'Rian', kit: 0, minute: 71, assistName: 'Kael' }] },
+    { score: [1, 1], scorers: [{ name: 'Kael', kit: 0, minute: 58, assistName: null }] },
+    { score: [3, 2], scorers: [{ name: 'Rian', kit: 0, minute: 12, assistName: 'Kael' }, { name: 'Kael', kit: 0, minute: 66, assistName: 'Joss' }, { name: 'Kael', kit: 0, minute: 84, assistName: null }] },
+    { score: [0, 1], scorers: [] },
+    { score: [2, 0], scorers: [{ name: 'Kael', kit: 0, minute: 41, assistName: 'Rian' }, { name: 'Joss', kit: 0, minute: 77, assistName: 'Kael' }] },
+  ];
+  for (const r of scripted) {
+    recordCareerResult(career, { winner: r.score[0] > r.score[1] ? 0 : r.score[0] < r.score[1] ? 1 : -1, score: r.score, pens: null, scorers: r.scorers });
+    if (career.stage === 'transfer' && career.offers[0]) takeSigning(career, career.offers[0].id);
+  }
+  const fixture = careerFixture(career);
+  const state = createMatch(seed + 7, {
+    home: fixture.home, away: fixture.away, weather: fixture.weather,
+    stadium: fixture.stadium, knockout: false, humanTeam: 0, stage: fixture.stage,
+    buffs: fixture.buffs, buffsAway: fixture.buffsAway,
+  });
+  state.banner = { text: '', sub: '', timer: 0 };
+  return {
+    state, career, screen: 'career',
+    title: 'Ember League Season',
+    sub: 'Five rounds in — top of the table, the window paying off.',
+  };
+}
+
+// Star move: Kael mid rainbow flick in the rain final, ball arcing over the
+// stranded defender, crowd on its feet.
+function stageStar(seed) {
+  const t = tournamentAtFinal(seed);
+  const fixture = nextFixture(t);
+  const state = fixtureState(t, fixture, seed + 101);
+  runUntil(state, (s) => s.time >= 63 && s.phase === 'play');
+  state.score = [1, 1];
+  state.time = 63.2;
+  const kael = captainOf(state, 0);
+  kael.x = PITCH.cx + 120; kael.y = PITCH.cy + 40;
+  kael.faceX = 1; kael.faceY = 0;
+  kael.stamina = 80;
+  const foe = state.players.find((p) => p.team === 1 && p.role === 'DF');
+  foe.x = kael.x + 44; foe.y = kael.y + 6;
+  state.ball.owner = kael;
+  state.ball.kind = 'held';
+  state.ball.x = kael.x + 15; state.ball.y = kael.y;
+  state.ball.lastTouch = kael;
+  state.activeId[0] = kael.id;
+  state.starCd[0] = 0;
+  tryStarMove(state, 0);
+  for (let i = 0; i < 14; i++) {
+    stepMatch(state, [autopilotInput(state, 0), autopilotInput(state, 1)], DT);
+  }
+  state.banner = { text: '', sub: '', timer: 0 };
+  state.commentary.current = 'RAINBOW FLICK! Kael lifts it clean over the defender — outrageous!';
+  state.commentary.currentT = 4;
+  state.events = [];
+  return { state, tournament: t, screen: 'match', excite: 0.85 };
+}
+
+// Goal replay: the strike again in slow motion, letterboxed, replay bug lit.
+function stageReplay(seed) {
+  for (let k = 0; k < 24; k++) {
+    const t = tournamentAtFinal(seed + k * 11);
+    const fixture = nextFixture(t);
+    const state = fixtureState(t, fixture, seed + k * 11 + 101);
+    runUntil(state, (s) => s.phase === 'goal' && s.replay && s.replay.frames.length > 10, 200);
+    if (state.phase === 'goal' && state.replay) {
+      // Park the replay mid-strike: ball travelling, scorer following through.
+      state.phaseTimer = 3.8 - 2.6;
+      state.banner = { text: '', sub: '', timer: 0 };
+      state.events = [];
+      return { state, tournament: t, screen: 'match', excite: 0.8 };
+    }
+  }
+  return stageCover(seed);
+}
+
 export function stageShot(name, seed = 1) {
   if (name === 'bracket') return stageBracket(seed);
   if (name === 'halftime') return stageHalftime(seed);
   if (name === 'shootout') return stageShootout(seed);
   if (name === 'champion') return stageChampion(seed);
+  if (name === 'career') return stageCareer(seed);
+  if (name === 'star') return stageStar(seed);
+  if (name === 'replay') return stageReplay(seed);
   return stageCover(seed);
 }

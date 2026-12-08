@@ -51,7 +51,7 @@ export function movePlayer(p, dirX, dirY, wantSprint, dt, hasBall, env = { slide
   if (len > 0.01) {
     const nx = dirX / len, ny = dirY / len;
     const sprinting = wantSprint && p.stamina > 2;
-    speed = (sprinting ? TUNING.sprintSpeed : TUNING.walkSpeed) * staminaSpeedFactor(p);
+    speed = (sprinting ? TUNING.sprintSpeed : TUNING.walkSpeed) * staminaSpeedFactor(p) * (p.speedMul || 1);
     if (hasBall) speed *= TUNING.dribbleFactor;
     if (p.stumble > 0) speed *= 0.35;
     if (p.dashT > 0) speed *= TUNING.dashSpeedMul;
@@ -62,7 +62,7 @@ export function movePlayer(p, dirX, dirY, wantSprint, dt, hasBall, env = { slide
     p.vy += (ny * speed - p.vy) * blend;
     p.faceX = nx; p.faceY = ny;
     p.stamina = sprinting
-      ? Math.max(0, p.stamina - TUNING.staminaDrain * env.staminaMul * dt)
+      ? Math.max(0, p.stamina - TUNING.staminaDrain * env.staminaMul * (p.staminaMul || 1) * dt)
       : Math.min(100, p.stamina + TUNING.staminaRegen * dt * 0.6);
   } else {
     const keep = 0.6 + env.slide * 0.35;

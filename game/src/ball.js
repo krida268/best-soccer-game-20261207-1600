@@ -11,6 +11,7 @@ export function createBall() {
     target: null,         // intended receiver for a pass
     grace: 0,             // seconds before opponents may intercept
     spin: 0,
+    flickAir: 0,      // seconds a rainbow-flick ball cannot be collected
     trail: [],
     ember: false,         // true while an Ember Strike is in flight
     passFromX: 0,
@@ -25,6 +26,7 @@ export function ballSpeed(ball) {
 export function attachToOwner(ball, owner) {
   ball.owner = owner;
   ball.kind = 'idle';
+  ball.flickAir = 0;
   ball.target = null;
   ball.vx = 0; ball.vy = 0; ball.vz = 0; ball.z = 0;
   ball.x = owner.x + owner.faceX * 15;
@@ -68,6 +70,7 @@ export function goalMouthY() {
 // Returns an event string or null:
 // 'goal-left' | 'goal-right' | 'post' | 'out-top' | 'out-bottom' | 'out-left' | 'out-right'
 export function stepFreeBall(ball, dt, env = { ballKeep: TUNING.ballFriction, windY: 0 }) {
+  if (ball.flickAir > 0) ball.flickAir -= dt;
   if (env.windY) ball.vy += env.windY * dt * (ball.z > 30 ? 0.45 : 1);
   ball.x += ball.vx * dt;
   ball.y += ball.vy * dt;

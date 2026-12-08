@@ -9,7 +9,7 @@
 import { MENTALITIES, PITCH, STAGE, STADIUMS, TEAMS, WEATHERS } from './config.js';
 import { makeRng } from './rng.js';
 import { commentaryLine } from './commentary.js';
-import { possessionPercent, statsSnapshot } from './match.js';
+import { possessionPercent, statsSnapshot, replayFrame } from './match.js';
 
 // --- Perspective -------------------------------------------------------------
 // The pitch is a trapezoid: narrow and high at the far touchline, wide and
@@ -846,6 +846,30 @@ function drawHalftimeScreen(ctx, state) {
   ctx.fillText('Second half coming up — teams switch sides', STAGE.w / 2, y + h - 18);
 }
 
+// --- Goal replay bug -------------------------------------------------------------
+function drawReplayBug(ctx, state, ui) {
+  const last = state.scorers[state.scorers.length - 1];
+  ctx.fillStyle = 'rgba(2,6,23,0.72)';
+  ctx.beginPath(); ctx.roundRect(18, 96, 196, 44, 8); ctx.fill();
+  ctx.strokeStyle = 'rgba(253,224,71,0.65)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.roundRect(18, 96, 196, 44, 8); ctx.stroke();
+  const blink = Math.sin(ui.t * 5) > -0.2;
+  ctx.fillStyle = blink ? '#f87171' : '#7f1d1d';
+  ctx.beginPath(); ctx.arc(38, 118, 6, 0, Math.PI * 2); ctx.fill();
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 17px system-ui, sans-serif';
+  ctx.fillText('REPLAY', 52, 113);
+  ctx.font = '700 11.5px system-ui, sans-serif';
+  ctx.fillStyle = '#fde68a';
+  ctx.fillText(last ? `${last.name} ${last.minute}' · slow motion` : 'slow motion', 52, 130);
+  // Letterbox bars sell the broadcast replay.
+  ctx.fillStyle = 'rgba(2,6,23,0.55)';
+  ctx.fillRect(0, 0, STAGE.w, 26);
+  ctx.fillRect(0, STAGE.h - 26, STAGE.w, 26);
+}
+
 // --- Trophy ceremony -----------------------------------------------------------
 function drawTrophy(ctx, state, ui) {
   const kit = TEAMS[ui.trophy];
@@ -898,9 +922,16 @@ export function render(ctx, state, ui) {
     drawShootout(ctx, state, ui);
   } else {
     drawFireTrail(ctx, state, ui.t);
-    const sorted = [...state.players].sort((a, b) => a.y - b.y);
-    for (const p of sorted) drawPlayer(ctx, p, state, ui);
-    drawBall(ctx, state.ball);
+    // During the goal replay the bodies on screen are the recorded ones.
+    const rf = replayFrame(state);
+    const bodies = rf
+      ? state.players.map((p, i) => ({ ...p, x: rf.pos[i][0], y: rf.pos[i][1], faceX: rf.pos[i][2], faceY: rf.pos[i][3], runPhase: rf.pos[i][4], vx: 0, vy: 0 }))
+      : state.players;
+    const sorted = [...bodies].sort((a, b) => a.y - b.y);
+    const dispState = rf ? { ...state, phase: 'play', ball: { ...state.ball, owner: null } } : state;
+    for (const p of sorted) drawPlayer(ctx, p, dispState, ui);
+    drawBall(ctx, rf ? { ...state.ball, x: rf.bx, y: rf.by, z: rf.bz, owner: null, trail: [] } : state.ball);
+    if (rf) drawReplayBug(ctx, state, ui);
   }
   drawWeather(ctx, state, ui.t);
   if (state.slowmoT > 0) {
@@ -908,7 +939,7 @@ export function render(ctx, state, ui) {
     ctx.fillRect(0, 0, STAGE.w, STAGE.h);
   }
   if (ui.trophy !== null && ui.trophy !== undefined) drawTrophy(ctx, state, ui);
-  else if (state.phase === 'goal') drawGoalScreen(ctx, state, ui);
+  else if (state.phase === 'goal' && !replayFrame(state)) drawGoalScreen(ctx, state, ui);
   else if (state.phase === 'halftime') drawHalftimeScreen(ctx, state);
   if (ui.confetti && ui.confetti.length) drawConfetti(ctx, ui.confetti);
   drawHud(ctx, state, ui);

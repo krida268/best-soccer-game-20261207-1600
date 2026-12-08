@@ -99,7 +99,7 @@ export const TUNING = {
   keeperReach: 22,
   keeperDiveSpeed: 278,
   kickoffPause: 1.1,
-  goalPause: 2.6,
+  goalPause: 3.8,
   restartPause: 1.2,
   // Captain skills: dash/surge bursts, the Gale switch, the Basalt wall.
   dashSeconds: 1.6,

@@ -114,6 +114,19 @@ export function commentaryOn(state, kind, data = {}) {
       speak(state, kind, rngPick(rng, lines[data.skillId] || [`${cap} unleashes the captain skill!`]));
       break;
     }
+    case 'starMove':
+      speak(state, kind, rngPick(rng, [
+        `RAINBOW FLICK! ${p} lifts it clean over the defender — outrageous!`,
+        `${p} flicks it over the top and is gone. The crowd cannot believe it!`,
+        `Pure street football from ${p} — the defender is still turning around!`,
+      ]), 3.6);
+      break;
+    case 'rabona':
+      speak(state, kind, rngPick(rng, [
+        `RABONA! ${p} wraps the standing leg and bends it — audacious!`,
+        `${p} with the rabona! That is showboating of the highest order!`,
+      ]), 3.6);
+      break;
     case 'emberStrike':
       speak(state, kind, rngPick(rng, [
         `EMBER STRIKE! ${p} lets fly and the whole stadium rises!`,

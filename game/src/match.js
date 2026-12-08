@@ -94,10 +94,40 @@ export function createMatch(seed = 1, opts = {}) {
     scorers: [],            // { name, team, minute, assistName }
     halfStats: null,
     prevSurge: [false, false],
+    // Season edges: squad buffs per match team (career signings, late rivals).
+    buffs: [opts.buffs || null, opts.buffsAway || null],
+    // Star moves: rainbow flick on the dribble, rabona on the shot.
+    starCd: [0, 0],
+    rabonaArmed: [false, false],
+    // Goal replay: a rolling snapshot buffer; on a goal the last seconds
+    // replay in slow motion before kickoff.
+    replayBuf: [],
+    replay: null,           // { frames, t } while the goal phase replays
   };
+  applyBuffs(state);
   resetKickoff(state, 0);
   commentaryOn(state, 'kickoff', { stadium: STADIUMS[state.stadium].name });
   return state;
+}
+
+// Stamp each squad's season edges onto its players: pace, engine, keeper
+// reach and dive, tackle reach, pass zip and shot heat.
+function applyBuffs(state) {
+  for (let team = 0; team < 2; team++) {
+    const b = state.buffs[team];
+    if (!b) continue;
+    for (const p of state.players) {
+      if (p.team !== team) continue;
+      p.speedMul = b.speed ?? 1;
+      p.staminaMul = b.stamina ?? 1;
+      p.tackleBonus = b.tackle ?? 0;
+      p.passMul = b.pass ?? 1;
+      if (p.role === 'GK') {
+        p.reachBonus = b.keeperReach ?? 0;
+        p.diveMul = b.keeperDive ?? 1;
+      }
+    }
+  }
 }
 
 export function clockText(state) {
@@ -136,6 +166,13 @@ function onGoal(state, scoringTeam) {
   state.lastScorer = scoringTeam;
   state.phase = 'goal';
   state.phaseTimer = TUNING.goalPause;
+  // Freeze the last 1.8 seconds for the slow-motion replay.
+  const lastT = state.replayBuf.length ? state.replayBuf[state.replayBuf.length - 1].t : state.time;
+  state.replay = {
+    frames: state.replayBuf.filter((f) => f.t >= lastT - 1.8),
+    team: scoringTeam,
+  };
+  state.replayBuf = [];
   state.events.push({ type: 'goal', team: scoringTeam });
   state.events.push({ type: 'whistle', long: false });
   // Credit the scorer, and the assist when a completed pass set the shot up.
@@ -233,12 +270,12 @@ function doPass(state, owner, aimX, aimY, isThrough) {
   if (isThrough) {
     const t = throughTarget(state, owner);
     if (!t) return;
-    kickPass(ball, owner, t.x, t.y, TUNING.throughSpeed, 'through', t.player);
+    kickPass(ball, owner, t.x, t.y, TUNING.throughSpeed * (owner.passMul || 1), 'through', t.player);
   } else {
     const mate = bestPassTarget(state, owner, aimX, aimY);
     if (!mate) return;
     const lead = 0.35;
-    kickPass(ball, owner, mate.x + mate.vx * lead, mate.y + mate.vy * lead, TUNING.passSpeed, 'pass', mate);
+    kickPass(ball, owner, mate.x + mate.vx * lead, mate.y + mate.vy * lead, TUNING.passSpeed * (owner.passMul || 1), 'pass', mate);
   }
   state.stats.passes[owner.team] += 1;
   state.ball.passFromX = owner.x;
@@ -298,8 +335,40 @@ export function trySkill(state, team) {
   return true;
 }
 
+// --- Star moves --------------------------------------------------------------
+// The rainbow flick: the carrier pops the ball over the nearest defender and
+// bursts past while he is still turning. Ten-second cooldown per team; the
+// crowd and the momentum meter both love it.
+export function tryStarMove(state, team) {
+  const ball = state.ball;
+  if (state.phase !== 'play' || state.starCd[team] > 0) return false;
+  const carrier = ball.owner;
+  if (!carrier || carrier.team !== team || carrier.role === 'GK') return false;
+  const foes = state.players.filter((p) => p.team !== team && p.role !== 'GK');
+  const nearest = foes.sort((a, b) => distance(a, carrier) - distance(b, carrier))[0];
+  if (!nearest || distance(nearest, carrier) > 66) return false;
+  state.starCd[team] = 10;
+  const dir = state.attackDir[team];
+  const tx = carrier.x + dir * 96;
+  const ty = carrier.y + (carrier.y < PITCH.cy ? 26 : -26);
+  kickPass(ball, carrier, tx, ty, 310, 'through', carrier);
+  ball.vz = 340;
+  ball.z = 6;
+  ball.flickAir = 0.32;
+  nearest.stumble = 0.75;
+  carrier.boostT = 0.85;
+  addMomentum(state, team, 12);
+  state.ticker = `${carrier.name} · RAINBOW FLICK!`;
+  state.tickerT = 2.4;
+  commentaryOn(state, 'starMove', { team, player: carrier });
+  state.events.push({ type: 'starMove', team });
+  state.events.push({ type: 'crowdRise' });
+  return true;
+}
+
 function tickSkills(state, dt) {
   for (let team = 0; team < 2; team++) {
+    if (state.starCd[team] > 0) state.starCd[team] -= dt;
     const slot = state.skill[team];
     if (slot.cd > 0) slot.cd -= dt;
     if (slot.wallT > 0) {
@@ -358,6 +427,26 @@ function doShoot(state, owner, aimX, aimY, charge) {
   state.ball.shotId = (state.ball.shotId || 0) + 1;
   // The keeper reads the shot with a small error; well-placed corners beat him.
   state.ball.keeperError = (state.rng() - 0.5) * (isStrike ? 84 : 62);
+  // Season edge: a finisher's shots run hotter and wrong-foot the keeper.
+  const edge = state.buffs[team];
+  if (edge) {
+    state.ball.vx *= edge.shot ?? 1;
+    state.ball.vy *= edge.shot ?? 1;
+    state.ball.keeperError += (state.rng() < 0.5 ? -1 : 1) * (edge.keeperErr ?? 0);
+  }
+  // Rabona: the wrapped-leg strike bends away late and fools the read.
+  if (state.rabonaArmed[team]) {
+    state.rabonaArmed[team] = false;
+    const bend = (state.ball.vy >= 0 ? 1 : -1) * 110;
+    state.ball.vy += bend;
+    state.ball.vz += 24;
+    state.ball.keeperError += (state.rng() < 0.5 ? -1 : 1) * 30;
+    state.ticker = `${owner.name} · RABONA!`;
+    state.tickerT = 2.4;
+    commentaryOn(state, 'rabona', { team, player: owner });
+    state.events.push({ type: 'rabona', team });
+    addMomentum(state, team, 8);
+  }
   if (isStrike) {
     // Ember Strike: faster, higher, burning trail, crowd rises before it lands.
     state.ball.vx *= 1.28; state.ball.vy *= 1.28;
@@ -392,8 +481,9 @@ export function tryTackle(state, tackler) {
   }
   tackler.tackleCd = TUNING.tackleCooldown;
   tackler.stamina = Math.max(0, tackler.stamina - 6);
-  // Stone Wall: defenders near their captain reach further.
-  let range = TUNING.tackleRange;
+  // Stone Wall: defenders near their captain reach further. A signed wall
+  // (career edge) reaches further still.
+  let range = TUNING.tackleRange + (tackler.tackleBonus || 0);
   const slot = state.skill[tackler.team];
   if (slot.wallT > 0 && distance(tackler, captainOf(state, tackler.team)) <= TUNING.wallRadius) {
     range += TUNING.wallTackleBonus;
@@ -414,6 +504,7 @@ export function tryTackle(state, tackler) {
 function collectBall(state) {
   const ball = state.ball;
   if (ball.owner) return;
+  if (ball.flickAir > 0) return; // a flicked ball arcs over everyone first
   const speed = ballSpeed(ball);
   for (const p of state.players) {
     const d = distance(p, ball);
@@ -484,13 +575,13 @@ function keeperLogic(state, gk, dt) {
     if (Math.abs(clampedY - gk.y) > 24 && gk.dive <= 0) {
       gk.dive = 0.5; gk.diveDirY = Math.sign(clampedY - gk.y);
     }
-    const diveSpeed = gk.reaction > 0 ? 110 : gk.dive > 0 ? TUNING.keeperDiveSpeed : 240;
+    const diveSpeed = (gk.reaction > 0 ? 110 : gk.dive > 0 ? TUNING.keeperDiveSpeed : 240) * (gk.diveMul || 1);
     const dy = clampedY - gk.y;
     gk.y += Math.sign(dy) * Math.min(Math.abs(dy), diveSpeed * dt);
     gk.x = gx + dir * 18;
     gk.faceX = -dir; gk.faceY = Math.sign(dy) * 0.6;
     const d = distance(gk, ball);
-    if (d <= TUNING.keeperReach && ball.z < 58) {
+    if (d <= TUNING.keeperReach + (gk.reachBonus || 0) && ball.z < 58) {
       if (ballSpeed(ball) < 520) {
         attachToOwner(ball, gk);
         state.events.push({ type: 'save', team: gk.team, caught: true });
@@ -531,6 +622,11 @@ function updateTeamAI(state, team, humanInput, dt) {
     if (isActive && humanInput && !humanInput.autopilot) {
       if (hasBall) {
         movePlayer(p, humanInput.moveX, humanInput.moveY, humanInput.sprint, dt, true, env);
+        // Star key: mid-charge it arms the rabona; on the dribble it flicks.
+        if (humanInput.star) {
+          if (state.chargeHeld[team]) state.rabonaArmed[team] = true;
+          else tryStarMove(state, team);
+        }
         if (humanInput.pass) doPass(state, p, humanInput.aimX, humanInput.aimY, false);
         else if (humanInput.through) doPass(state, p, humanInput.aimX, humanInput.aimY, true);
         if (humanInput.shootHeld) {
@@ -560,6 +656,11 @@ function updateTeamAI(state, team, humanInput, dt) {
         continue;
       }
       const decision = carrierDecision(state, p, state.rng);
+      // A flair carrier occasionally flicks it over the presser.
+      if (state.starCd[team] <= 0 && state.rng() < 0.006 && tryStarMove(state, team)) {
+        moveToward(p, goalX(state, team), PITCH.cy, true, dt, true, 4, env);
+        continue;
+      }
       if (decision.type === 'skill') {
         trySkill(state, team);
         moveToward(p, goalX(state, team), PITCH.cy, true, dt, true, 4, env);
@@ -736,7 +837,39 @@ export function stepMatch(state, inputs, dt) {
       collectBall(state);
     }
   }
+  recordReplayFrame(state);
   return state;
+}
+
+// Rolling snapshot of every body on the pitch, kept for the goal replay.
+function recordReplayFrame(state) {
+  const ball = state.ball;
+  state.replayBuf.push({
+    t: state.time,
+    bx: ball.x, by: ball.y, bz: ball.z,
+    ownerId: ball.owner ? ball.owner.id : -1,
+    pos: state.players.map((p) => [p.x, p.y, p.faceX, p.faceY, p.runPhase]),
+  });
+  while (state.replayBuf.length > 2 && state.replayBuf[0].t < state.time - 4.2) {
+    state.replayBuf.shift();
+  }
+}
+
+// The replay frame to draw during the goal phase: celebration first, then
+// the build-up and strike again at half speed. Null outside the replay.
+export function replayFrame(state) {
+  if (state.phase !== 'goal' || !state.replay || state.replay.frames.length < 2) return null;
+  const elapsed = TUNING.goalPause - state.phaseTimer;
+  if (elapsed < 0.7) return null;
+  const frames = state.replay.frames;
+  const t0 = frames[0].t;
+  const span = frames[frames.length - 1].t - t0;
+  const rt = Math.min(span, (elapsed - 0.7) * 0.55);
+  let frame = frames[frames.length - 1];
+  for (const f of frames) {
+    if (f.t - t0 >= rt) { frame = f; break; }
+  }
+  return frame;
 }
 
 function finishMatch(state, winner) {
